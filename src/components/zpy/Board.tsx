@@ -11,6 +11,7 @@ import { ZPY } from 'lib/zpy/zpy'
 import * as ZPYEngine from 'lib/zpy/engine'
 
 import { EngineCallbacks } from 'components/zpy/common'
+import { ActiveReaction } from 'components/zpy/Reactions'
 import { RoundInfo } from 'components/zpy/RoundInfo'
 import { PlayArea } from 'components/zpy/PlayArea'
 
@@ -35,6 +36,7 @@ export class Board extends React.Component<Board.Props, Board.State> {
           me={this.props.me}
           zpy={zpy}
           users={this.props.users}
+          reactions={this.props.reactions}
           funcs={this.props.funcs}
         />
         <PlayArea
@@ -57,6 +59,7 @@ export type Props = {
   me: P.User;
   zpy: ZPYEngine.State;
   users: P.User[];
+  reactions: Record<P.UserID, ActiveReaction>;
 
   funcs: EngineCallbacks<any>;
 };

@@ -54,6 +54,8 @@ class Client {
   sync: boolean;
   socket: WebSocket;
   pingTimer: ReturnType<typeof setTimeout> | null = null;
+  // when they last sent a reaction
+  reacted_at: number = 0;
 
   constructor(
     account: Account,
@@ -431,6 +433,21 @@ class Game<
   }
 
   /*
+   * show everyone a reaction, unless the sender is going too fast
+   */
+  react(source: Client, reaction: P.Reaction) {
+    const now = Date.now();
+    if (now - source.reacted_at < options.reaction_interval) return;
+    source.reacted_at = now;
+
+    this.broadcast(source, {
+      verb: "user:react",
+      id: source.user.id,
+      reaction,
+    });
+  }
+
+  /*
    * hand everything belonging to `from` over to `to`
    *
    * this is for guests signing in to an account.  if the account is already in
@@ -523,6 +540,7 @@ class Game<
           case "req:hello": this.hello(client); break;
           case "req:reset": this.reset(client); break
           case "req:update": this.update(client, msg.tx, msg.intent); break;
+          case "req:react": this.react(client, msg.reaction); break;
         }
       }, (e: any) => {
         log.error('failed to decode client message', {

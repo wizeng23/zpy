@@ -19,6 +19,7 @@ import { Client, EngineCallbacks } from 'components/zpy/common'
 import { Help } from 'components/zpy/Help'
 import { Board } from 'components/zpy/Board'
 import { LogArea } from 'components/zpy/LogArea'
+import { ActiveReaction, ReactionPicker } from 'components/zpy/Reactions'
 import { Reveal } from 'components/zpy/Reveal'
 import { ErrorMessage } from 'components/zpy/ErrorMessage'
 
@@ -48,6 +49,7 @@ export class Game extends React.Component<Game.Props, Game.State> {
     this.onClickDoor = this.onClickDoor.bind(this);
     this.onClickPage = this.onClickPage.bind(this);
     this.closeReveal = this.closeReveal.bind(this);
+    this.onReact = this.onReact.bind(this);
 
     this.state = {
       client: null,
@@ -57,6 +59,9 @@ export class Game extends React.Component<Game.Props, Game.State> {
       pending_error: null,
       reveal_effects: [],
       log_open: false,
+
+      next_reaction_id: 0,
+      reactions: {},
 
       reset_subs: [],
       update_subs: [],
@@ -196,7 +201,33 @@ export class Game extends React.Component<Game.Props, Game.State> {
       cb?.(command.effect, ctx);
 
       this.enqueueReveal(command.effect, client.state);
+    } else if (command.effect.verb === 'user:react') {
+      this.showReaction(command.effect.id, command.effect.reaction);
     }
+  }
+
+  onReact(reaction: P.Reaction) {
+    this.state.client.react(reaction);
+  }
+
+  /*
+   * show `who`'s reaction for a little while, replacing their last one
+   */
+  showReaction(who: P.UserID, reaction: P.Reaction) {
+    this.setState((state, props) => {
+      const id = state.next_reaction_id;
+
+      setTimeout(() => this.setState((state, props) => {
+        if (state.reactions[who]?.id !== id) return null;
+        const {[who]: _, ...reactions} = state.reactions;
+        return {reactions};
+      }), options.reaction_duration);
+
+      return {
+        next_reaction_id: id + 1,
+        reactions: {...state.reactions, [who]: {id, reaction}},
+      };
+    });
   }
 
   queueError(ue: ZPYEngine.UpdateError) {
@@ -386,6 +417,8 @@ export class Game extends React.Component<Game.Props, Game.State> {
         <div className="sidebar-icons">
           <Help />
           {this.renderLogToggle()}
+          {client.state.players.includes(client.me.id) &&
+            <ReactionPicker onReact={this.onReact} />}
           {this.renderDoor()}
           {this.renderSignIn()}
         </div>
@@ -396,6 +429,7 @@ export class Game extends React.Component<Game.Props, Game.State> {
         me={client.me}
         zpy={client.state}
         users={client.users}
+        reactions={this.state.reactions}
         funcs={this.funcs()}
       />
       {this.renderReveal()}
@@ -425,6 +459,9 @@ export type State = {
   };
   reveal_effects: ZPYEngine.Effect[];
   log_open: boolean;
+
+  next_reaction_id: number;
+  reactions: Record<P.UserID, ActiveReaction>;
 
   reset_subs: ((state: ZPYEngine.ClientState) => void)[];
   update_subs: ((effect: ZPYEngine.Effect) => void)[];

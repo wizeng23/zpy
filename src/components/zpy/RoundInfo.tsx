@@ -13,6 +13,7 @@ import { State as Z } from 'lib/zpy/engine'
 import { EngineCallbacks } from 'components/zpy/common'
 import { ActionInfo } from 'components/zpy/ActionInfo'
 import { PlayerInfo } from 'components/zpy/PlayerInfo'
+import { ActiveReaction } from 'components/zpy/Reactions'
 import { ScoreInfo } from 'components/zpy/ScoreInfo'
 
 import assert from 'utils/assert'
@@ -49,6 +50,7 @@ class Column extends React.Component<Column.Props, {}> {
 
     return <div className={classes.join(' ')}>
       <PlayerInfo
+        reaction={pr.reaction}
         me={pr.me}
         gid={pr.gid}
         phase={pr.phase}
@@ -185,6 +187,7 @@ export class RoundInfo extends React.Component<RoundInfo.Props, {}> {
         {ordered.map(uid => uid in users ? // users and players may be desync'd
           <Column
             key={uid}
+            reaction={this.props.reactions[uid] ?? null}
             me={this.props.me}
             gid={this.props.gid}
             phase={zpy.phase}
@@ -235,6 +238,7 @@ export type Props = {
   me: P.User;
   zpy: Z;
   users: P.User[];
+  reactions: Record<P.UserID, ActiveReaction>;
 
   funcs: EngineCallbacks<any>;
 };

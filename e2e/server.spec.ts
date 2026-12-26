@@ -101,3 +101,34 @@ test('only allows changing nicknames in ways that get checked', async () => {
   expect(await (await post('/api/set_nick', {nick: long})).json()).toBe(false);
   expect(await (await post('/api/set_nick', {nick: 'ok'})).json()).toBe(true);
 });
+
+test('limits how fast people can react', async () => {
+  const { id, cookie } = await new_game();
+  const ws = connect(id, {cookie});
+  const reactions: string[] = [];
+
+  const send = (msg: object) => ws.send(JSON.stringify(msg));
+  const react = (reaction: string) => send({verb: 'req:react', reaction});
+
+  ws.on('open', () => send({verb: 'req:hello', nick: ''}));
+  await new Promise<void>(resolve => ws.on('message', data => {
+    const msg = JSON.parse('' + data);
+    if (msg.verb === 'hello') send({verb: 'req:reset'});
+    if (msg.verb === 'reset') resolve();
+    if (msg.command?.effect.verb === 'user:react') {
+      reactions.push(msg.command.effect.reaction);
+    }
+  }));
+
+  for (let i = 0; i < 20; ++i) react('laugh');
+  await expect.poll(() => reactions).toEqual(['laugh']);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  react('sad');
+  await expect.poll(() => reactions).toEqual(['laugh', 'sad']);
+
+  // only ones we know about
+  react('<b>hi</b>');
+  await closed(ws);
+  expect(reactions.length).toBe(2);
+  await expect_alive();
+});

@@ -46,3 +46,13 @@ export const max_players: number = 14;
  * maximum number of games a user can be in
  */
 export const max_games: number = 8;
+
+/*
+ * minimum time between reactions from the same player, in ms
+ */
+export const reaction_interval: number = 300; // 0.3 seconds
+
+/*
+ * how long reactions are shown for, in ms
+ */
+export const reaction_duration: number = 1000 * 3; // 3 seconds

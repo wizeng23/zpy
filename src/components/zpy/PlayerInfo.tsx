@@ -17,6 +17,7 @@ import { GameId } from 'server/server'
 import { ZPY } from 'lib/zpy/zpy'
 
 import { Editable } from 'components/common/Editable'
+import { ActiveReaction, ReactionBubble } from 'components/zpy/Reactions'
 
 import * as api from 'utils/api'
 import { hash_code } from 'utils/string'
@@ -153,6 +154,7 @@ export class PlayerInfo extends React.Component<
         src={`/static/png/avatars/${avatar_id}.png`}
       />
       {this.renderSelfIcon()}
+      <ReactionBubble active={pr.reaction} />
       {this.renderNick()}
       {this.renderTeamIcon()}
     </div>;
@@ -172,6 +174,7 @@ export type Props = {
   current: boolean;
   host: boolean;
   team: null | 'host' | 'attacking';
+  reaction: null | ActiveReaction;
 };
 
 export type State = {

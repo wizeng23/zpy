@@ -684,6 +684,7 @@ export const translate = (
     case 'user:join': break;
     case 'user:rejoin': break;
     case 'user:nick': break;
+    case 'user:react': break;
     case 'user:part':
       // once the game starts, we hold people's seats until they come back
       switch (state.phase) {
@@ -884,6 +885,7 @@ export const apply_client = (
         case 'user:rejoin': return OK(state);
         case 'user:part': return OK(state);
         case 'user:nick': return OK(state);
+        case 'user:react': return OK(state);
       }
       break;
     }
