@@ -725,6 +725,18 @@ export const larp = (
 
   const p = intent.args[0];
 
+  // people can only act as themselves, except that between rounds, players can
+  // remove others who aren't back yet
+  const can_remove =
+    intent.kind === 'rm_player' &&
+    state.phase === ZPY.Phase.WAIT &&
+    state.players.includes(who.id) &&
+    (p === state.host || !state.consensus.has(p));
+
+  if (p !== who.id && !can_remove) {
+    return Err(new ZPY.WrongPlayerError('cannot act as another player'));
+  }
+
   switch (intent.kind) {
     case 'add_player': {
       const result = state[intent.kind](...intent.args);

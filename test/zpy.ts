@@ -1,3 +1,5 @@
+import * as ZPYEngine from 'lib/zpy/engine'
+import { isOK } from 'utils/result'
 import {
   Suit, Rank, TrumpMeta, CardBase, Card, CardPile
 } from 'lib/zpy/cards';
@@ -510,5 +512,28 @@ describe('ZPY', () => {
     expect_ok(zpy.add_player('c'));
     expect(zpy.host).to.equal('c');
     expect(zpy.owner).to.equal('c');
+  });
+
+  it('only lets people act as themselves', () => {
+    const users = [0, 1, 2, 3].map(id => ({id, nick: '' + id}));
+    const zpy = ZPYEngine.init(ZPY.default_rules);
+    const attempt = (who: number, intent: ZPYEngine.Intent) =>
+      isOK(ZPYEngine.larp(zpy, intent, users[who], users));
+
+    for (const {id} of users) {
+      expect(attempt(id, {kind: 'add_player', args: [id]})).to.equal(true);
+    }
+    expect(attempt(1, {kind: 'swap_players', args: [0, 1, 2]})).to.equal(false);
+    expect(attempt(1, {kind: 'rm_player', args: [2]})).to.equal(false);
+    expect(attempt(0, {kind: 'swap_players', args: [0, 1, 2]})).to.equal(true);
+
+    zpy.phase = ZPY.Phase.WAIT;
+    zpy.host = 0;
+    zpy.consensus = new Set([0, 1]);
+    expect(attempt(2, {kind: 'unready', args: [1]})).to.equal(false);
+    // 1 is ready, but 3 isn't back yet
+    expect(attempt(2, {kind: 'rm_player', args: [1]})).to.equal(false);
+    expect(attempt(2, {kind: 'rm_player', args: [3]})).to.equal(true);
+    expect(attempt(3, {kind: 'rm_player', args: [2]})).to.equal(false);
   });
 });

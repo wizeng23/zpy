@@ -37,6 +37,9 @@ export const auth = betterAuth({
   secret: config.auth_secret,
   database: db.pool,
 
+  // people change their names with /api/set_nick, which checks them
+  disabledPaths: ['/update-user'],
+
   session: {
     expiresIn: options.session_expiry / 1000,
     updateAge: 60 * 60 * 24,
@@ -88,7 +91,7 @@ export async function get_account(
   if (res === null) return null;
   return {
     id: res.user.id,
-    nick: res.user.name,
+    nick: res.user.name.slice(0, options.nick_limit),
     guest: res.user.isAnonymous ?? false,
   };
 }

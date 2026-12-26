@@ -71,3 +71,33 @@ test('kicks a client that sends garbage', async () => {
   expect(await closed(ws)).toBe(4242);
   await expect_alive();
 });
+
+test('survives a malformed websocket frame', async () => {
+  const { id, cookie } = await new_game();
+  const ws = connect(id, {cookie});
+  ws.on('error', () => {});
+  ws.on('open', () => (ws as any)._socket.write(Buffer.alloc(4, 0xff)));
+  await closed(ws);
+  await expect_alive();
+});
+
+test('rejects game ids that are names of builtins', async () => {
+  const { cookie } = await new_game();
+  for (const id of ['constructor', '__proto__', 'toString']) {
+    expect(await closed(connect(id, {cookie}))).not.toBe(1006);
+  }
+  await expect_alive();
+});
+
+test('only allows changing nicknames in ways that get checked', async () => {
+  const { cookie } = await new_game();
+  const post = (path: string, body: object) => fetch(server.url + path, {
+    method: 'POST',
+    headers: {cookie, origin: server.url, 'content-type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  const long = 'x'.repeat(500);
+  expect((await post('/api/auth/update-user', {name: long})).status).toBe(404);
+  expect(await (await post('/api/set_nick', {nick: long})).json()).toBe(false);
+  expect(await (await post('/api/set_nick', {nick: 'ok'})).json()).toBe(true);
+});

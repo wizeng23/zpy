@@ -8,6 +8,7 @@ import { Engine } from 'protocol/engine'
 
 import * as server_config from 'server/config'
 import * as db from 'server/db'
+import { session_regex } from 'server/types'
 import { Account, get_account } from 'server/auth'
 
 import { o_map } from 'utils/array'
@@ -487,6 +488,11 @@ class Game<
     const client = new Client(account, sock);
     this.clients.push(client);
 
+    // ws closes the socket after an error, so all we have to do is not crash
+    sock.on('error', err => {
+      log.error('socket error', {...client.log_entry(), message: err.message});
+    });
+
     // check the active games limit.  we do this after setting up the client
     // because this.kick() assumes the client has been materialized in our data
     // structures.
@@ -663,36 +669,17 @@ export class GameServer<
       sock: net.Socket,
       head: Buffer,
     ) => {
-      const bail = (reason: string, details?: object) => {
-        log.error('websocket upgrade failure', {...details, reason});
-
-        this.ws.handleUpgrade(req, sock, head, async (ws: WebSocket) => {
-          ws.close(wscode.REJECT, reason);
-        });
-      };
-
-      // is the url cromulent
-      const matches = req.url.match(`^\/${url_pref}\/([^\\\/]*)\/$`);
-      if (matches === null) {
-        return bail('invalid uri', {uri: req.url});
-      }
-
-      // is this someone we know about
-      const account = await get_account(req.headers);
-      if (account === null) {
-        return bail("no principal provided (log in first)");
-      }
-
-      // is the game a real thing
-      const game_id = matches[1];
-      const game = await this.fetch_game(game_id);
-      if (game === null) {
-        return bail(`no such game: ${game_id}`, {game: game_id});
-      }
-
-      this.ws.handleUpgrade(req, sock, head, async (ws: WebSocket) => {
-        this.ws.emit('connection', ws, req, game, account);
+      // an error without a handler would take down the whole server.  ws takes
+      // over once the upgrade is done.
+      sock.on('error', err => {
+        log.error('socket error during upgrade', {message: err.message});
       });
+      try {
+        await this.upgrade(req, sock, head, url_pref);
+      } catch (err) {
+        log.error('websocket upgrade failure: ', err);
+        sock.destroy();
+      }
     });
 
     this.ws.on('connection', (
@@ -703,6 +690,51 @@ export class GameServer<
       account: Account
     ) => {
       return game.connect(account, ws);
+    });
+  }
+
+  /*
+   * connect a websocket request to the game it's for
+   */
+  private async upgrade(
+    req: http.IncomingMessage,
+    sock: net.Socket,
+    head: Buffer,
+    url_pref: string,
+  ) {
+    const bail = (reason: string, details?: object) => {
+      log.error('websocket upgrade failure', {...details, reason});
+
+      this.ws.handleUpgrade(req, sock, head, (ws: WebSocket) => {
+        ws.on('error', () => {}); // we're hanging up on them anyway
+        ws.close(wscode.REJECT, reason);
+      });
+    };
+
+    // is the url cromulent.  besides looking nice, this keeps names like
+    // "constructor" away from our tables of games
+    const matches = req.url.match(
+      new RegExp(`^/${url_pref}/(${session_regex.source})/$`)
+    );
+    if (matches === null) {
+      return bail('invalid uri', {uri: req.url});
+    }
+
+    // is this someone we know about
+    const account = await get_account(req.headers);
+    if (account === null) {
+      return bail("no principal provided (log in first)");
+    }
+
+    // is the game a real thing
+    const game_id = matches[1];
+    const game = await this.fetch_game(game_id);
+    if (game === null) {
+      return bail(`no such game: ${game_id}`, {game: game_id});
+    }
+
+    this.ws.handleUpgrade(req, sock, head, (ws: WebSocket) => {
+      this.ws.emit('connection', ws, req, game, account);
     });
   }
 
