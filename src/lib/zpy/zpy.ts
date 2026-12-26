@@ -1115,7 +1115,12 @@ export class ZPY<PlayerID extends string | number> extends Data<PlayerID> {
       parses,
     } = this.hands[player].follow_with(this.lead, play_pile);
 
-    if (!follows) {
+    const allowed = follows || (
+      this.rules.tuple === ZPY.TupleBreakRule.KEEP &&
+      this.hands[player].follows_keeping_tuples(this.lead, play_pile)
+    );
+
+    if (!allowed) {
       switch (this.rules.renege) {
         case ZPY.RenegeRule.FORBID: {
           this.hands[player].undo(play_pile, undo_chain);
@@ -1640,6 +1645,10 @@ export namespace ZPY {
     NO_UNDO,    // no undos allowed
     UNDO_ONE,   // can undo the most recent play
   }
+  export enum TupleBreakRule {
+    BREAK, // must break up bigger tuples to follow smaller ones
+    KEEP,  // may hold on to them, e.g., a triple when following a pair
+  }
   export enum TrashKittyRule {
     NO,   // no overturns once kitty is picked up
     YES,  // trash kitty: overturn gives you the discarded kitty
@@ -1657,6 +1666,7 @@ export namespace ZPY {
     undo: UndoPlayRule;
     trash: TrashKittyRule;
     team: TeamSelectRule;
+    tuple: TupleBreakRule;
   }
 
   export const default_rules: RuleModifiers = {
@@ -1668,6 +1678,7 @@ export namespace ZPY {
     undo: 0,
     trash: 0,
     team: 0,
+    tuple: 0,
   };
 
   export enum Phase {

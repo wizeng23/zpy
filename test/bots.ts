@@ -344,7 +344,10 @@ describe('games with bots', () => {
       b.setup = [
         ({me}) => ({
           kind: 'set_rule_mods',
-          args: [me, {team: ZPY.TeamSelectRule.FIXED}],
+          args: [me, {
+            team: ZPY.TeamSelectRule.FIXED,
+            tuple: ZPY.TupleBreakRule.KEEP,
+          }],
         }),
         ({me, zpy: {players: [p, q, r, s]}}) => {
           seats = [p, r, q, s];
@@ -355,7 +358,10 @@ describe('games with bots', () => {
     await play(table, () => table.every(b =>
       b.ready && b.zpy.round === 3 && b.zpy.phase === ZPY.Phase.WAIT
     ));
-    for (const b of table) b.client.close();
+    for (const b of table) {
+      expect(b.zpy.rules.tuple).to.equal(ZPY.TupleBreakRule.KEEP);
+      b.client.close();
+    }
     await sleep(300);
 
     const {history} = await get<H.GameDetail>(`history/${fixed}`, cookies[0]);

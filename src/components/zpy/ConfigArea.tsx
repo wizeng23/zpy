@@ -88,6 +88,22 @@ export class ConfigArea extends React.Component<ConfigArea.Props, {}> {
           </div>
         </label>
         <label>
+          <div>triples</div>
+          <div className="config-options one-col">
+            {this.renderOption(
+              'break', 'tuple', ZPY.TupleBreakRule.BREAK,
+              'must break up a triple to follow a pair, if it\'s all you have',
+              {'data-balloon-length': 'large'},
+            )}
+            {this.renderOption(
+              'keep', 'tuple', ZPY.TupleBreakRule.KEEP,
+              'don\'t have to break up a triple to follow a pair ' +
+              '(or four of a kind to follow a triple)',
+              {'data-balloon-length': 'large'},
+            )}
+          </div>
+        </label>
+        <label>
           <div>hidden info</div>
           <div className="config-options">
             {this.renderOption(

@@ -338,8 +338,13 @@ export class PlayArea extends React.Component<
     switch (effect.kind) {
       case 'set_decks':
         this.setState({
+          config: {ndecks: zpy.ndecks, ...zpy.rules},
           fr_select: array_fill(zpy.ndecks, () => ({}))
         });
+        break;
+      case 'set_rule_mods':
+        // we don't see these unless we become the owner
+        this.setState({config: {ndecks: zpy.ndecks, ...zpy.rules}});
         break;
 
       case 'init_game':

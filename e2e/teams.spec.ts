@@ -53,8 +53,17 @@ test('rearrange fixed teams', async ({browser}) => {
     const href = await icon(p).getAttribute('href');
     expect((await p.request.get(server.url + href)).ok()).toBe(true);
   }
+
+  const keep = (p: Page) => p.locator('.tuple-opt', {hasText: 'keep'});
+  await keep(owner).click();
+  await expect(keep(owner)).toHaveClass(/selected/);
   if (process.env.SHOTS) {
     await owner.screenshot({path: `${process.env.SHOTS}/teams-owner.png`});
     await others[0].screenshot({path: `${process.env.SHOTS}/teams-other.png`});
   }
+
+  // leaving before the game starts makes someone else the owner, and they
+  // should see the current settings
+  await owner.close();
+  await expect(keep(others[1])).toHaveClass(/selected/);
 });

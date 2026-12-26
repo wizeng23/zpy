@@ -536,4 +536,70 @@ describe('ZPY', () => {
     expect(attempt(2, {kind: 'rm_player', args: [3]})).to.equal(true);
     expect(attempt(3, {kind: 'rm_player', args: [2]})).to.equal(false);
   });
+
+  it('can let people keep their triples', () => {
+    const tr = new TrumpMeta(Suit.HEARTS, 2);
+    const S = (...ranks: number[]) =>
+      ranks.map(r => new CardBase(Suit.SPADES, r));
+    const D = (...ranks: number[]) =>
+      ranks.map(r => new CardBase(Suit.DIAMONDS, r));
+
+    // whether `play` is a legal way to follow `lead`
+    const legal = (
+      tuple: ZPY.TupleBreakRule,
+      lead: CardBase[],
+      hand: CardBase[],
+      play: CardBase[],
+    ): boolean => {
+      const zpy = new ZPY<PlayerID>({...ZPY.default_rules, tuple});
+      zpy.set_debug();
+      for (const p of ['a', 'b', 'c', 'd']) expect_ok(zpy.add_player(p));
+      expect_ok(zpy.start_game('a'));
+      zpy.tr = tr;
+      zpy.phase = ZPY.Phase.FOLLOW;
+      zpy.leader = zpy.winning = 'a';
+      zpy.lead = Play.extract(lead, tr).fl();
+      zpy.plays = {a: zpy.lead} as any;
+      zpy.cur_idx = zpy.order['b'];
+      zpy.hands['b'] = new Hand(new CardPile(hand, tr));
+
+      const before = zpy.hands['b'].pile.toString();
+      const result = zpy.follow_lead('b', Play.extract(play, tr));
+      const ok = !(result instanceof ZPY.Error);
+
+      // taking it back restores the hand, as does an illegal play
+      if (ok) expect_ok(zpy.undo_play('b'));
+      expect(zpy.hands['b'].pile.toString()).to.equal(before);
+      return ok;
+    };
+    const {BREAK, KEEP} = ZPY.TupleBreakRule;
+    const pair = S(3, 3);
+
+    // keeping a triple
+    const hand = [...S(7, 7, 7, 8, 9), ...D(4, 4)];
+    expect(legal(BREAK, pair, hand, S(8, 9))).to.equal(false);
+    expect(legal(KEEP, pair, hand, S(8, 9))).to.equal(true);
+    // it's still fine to break it up for the pair, but not for a single
+    expect(legal(BREAK, pair, hand, S(7, 7))).to.equal(true);
+    expect(legal(KEEP, pair, hand, S(7, 7))).to.equal(true);
+    expect(legal(KEEP, pair, hand, S(7, 8))).to.equal(false);
+    // we still have to follow suit
+    expect(legal(KEEP, pair, hand, D(4, 4))).to.equal(false);
+    expect(legal(KEEP, pair, S(7, 7, 7, 8), S(7, 7))).to.equal(true);
+    expect(legal(KEEP, pair, S(7, 7, 7, 8), S(7, 8))).to.equal(false);
+
+    // actual pairs still have to be played
+    const mixed = S(5, 5, 7, 7, 7, 8, 9);
+    expect(legal(KEEP, pair, mixed, S(8, 9))).to.equal(false);
+    expect(legal(KEEP, pair, mixed, S(5, 5))).to.equal(true);
+    const tractor = S(3, 3, 4, 4);
+    expect(legal(KEEP, tractor, mixed, S(5, 5, 8, 9))).to.equal(true);
+    expect(legal(BREAK, tractor, mixed, S(5, 5, 8, 9))).to.equal(false);
+
+    // same for four of a kind when a triple is led, but not triples
+    const quad = S(7, 7, 7, 7, 8, 9, 10);
+    expect(legal(BREAK, S(3, 3, 3), quad, S(8, 9, 10))).to.equal(false);
+    expect(legal(KEEP, S(3, 3, 3), quad, S(8, 9, 10))).to.equal(true);
+    expect(legal(KEEP, S(3, 3, 3), hand, S(7, 8, 9))).to.equal(false);
+  });
 });

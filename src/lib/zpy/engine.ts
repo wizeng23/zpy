@@ -48,6 +48,7 @@ const cd_PartialConfig = C.partial({
   undo: P.Enum<ZPY.UndoPlayRule>(ZPY.UndoPlayRule),
   trash: P.Enum<ZPY.TrashKittyRule>(ZPY.TrashKittyRule),
   team: P.Enum<ZPY.TeamSelectRule>(ZPY.TeamSelectRule),
+  tuple: P.Enum<ZPY.TupleBreakRule>(ZPY.TupleBreakRule),
 });
 export const Config: C.Codec<ZPY.RuleModifiers> = C.make(
   D.parse(
@@ -530,6 +531,7 @@ export const describe_effect = (
             case 'undo': return `${k} = ${ZPY.UndoPlayRule[v]}`;
             case 'trash': return `${k} = ${ZPY.TrashKittyRule[v]}`;
             case 'team': return `${k} = ${ZPY.TeamSelectRule[v]}`;
+            case 'tuple': return `${k} = ${ZPY.TupleBreakRule[v]}`;
           }
           return '';
         }
