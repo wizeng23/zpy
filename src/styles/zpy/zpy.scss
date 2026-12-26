@@ -2,6 +2,8 @@
  * toplevel import for ZPY
  */
 
+@use "sass:math";
+
 @use "dims";
 @use "card";
 
@@ -55,7 +57,7 @@ body {
   justify-items: flex-start;
 
   &.current {
-    @include rhythm.rh-border-full(0.5, 1rem / 8);
+    @include rhythm.rh-border-full(0.5, 1rem * 0.125);
     border-radius: rhythm.rh(0.5);
     border-style: solid;
     border-color: green;
@@ -120,8 +122,8 @@ body {
   border-style: inset;
   border-color: initial;
 
-  @include rhythm.rh-padding-x(1/16);
-  @include rhythm.rh-margin-x(1/16);
+  @include rhythm.rh-padding-x(math.div(1, 16));
+  @include rhythm.rh-margin-x(math.div(1, 16));
 
   font: inherit;
 }
@@ -471,6 +473,38 @@ body {
     cursor: default;
     background-color: skyblue;
     color: black;
+  }
+}
+
+.team-area {
+  padding: rhythm.rh(0.5);
+  text-align: center;
+
+  .teams {
+    display: flex;
+    justify-content: center;
+    gap: rhythm.rh(1);
+    margin-bottom: rhythm.rh(0.25);
+  }
+  .team-list {
+    @include flex.column;
+    gap: rhythm.rh(0.25);
+  }
+  button {
+    min-width: rhythm.rh(6);
+    padding: rhythm.rh(0.25) rhythm.rh(0.5);
+    border: 1px solid black;
+    border-radius: rhythm.rh(0.25);
+    background-color: rgba(255, 255, 255, 0.65);
+    color: black;
+    font: inherit;
+
+    &:enabled {
+      cursor: pointer;
+    }
+    &.selected {
+      background-color: skyblue;
+    }
   }
 }
 

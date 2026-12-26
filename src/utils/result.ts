@@ -1,5 +1,3 @@
-import * as assert from 'assert'
-
 export type Result<T, Err> = {ok: T} | {err: Err};
 
 export function OK<T, E>(x: T) { return {ok: x}; }
@@ -7,12 +5,12 @@ export function Err<T, E>(x: E) { return {err: x}; }
 
 export function assertOK<T, E>(r: Result<T, E>): T {
   if ('ok' in r) return r.ok;
-  assert.fail("expected no error here");
+  throw new Error("expected no error here");
 }
 
 export function assertErr<T, E>(r: Result<T, E>): E {
   if ('err' in r) return r.err;
-  assert.fail("expected an error here");
+  throw new Error("expected an error here");
 }
 
 export function fold<T, E, R>(

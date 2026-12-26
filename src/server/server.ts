@@ -6,37 +6,60 @@ import * as P from 'protocol/protocol'
 import * as wscode from 'protocol/code'
 import { Engine } from 'protocol/engine'
 
+import * as server_config from 'server/config'
 import * as db from 'server/db'
-import * as Session from 'server/session'
+import { Account, get_account } from 'server/auth'
 
 import { o_map } from 'utils/array'
 import { isOK, isErr } from 'utils/result'
 
-import * as WebSocket from 'ws'
+import { WebSocket, WebSocketServer } from 'ws'
 import * as http from 'http'
 import * as net from 'net'
-import * as uuid from 'uuid'
+import { randomUUID } from 'crypto'
 
 import * as options from 'options'
 import assert from 'utils/assert'
 import log from 'utils/logger'
 
 export type GameId = string;
-export type Principal = Session.Id;
+export type Principal = Account['id'];
+
+
+/*
+ * optional permanent record of what happens in games
+ *
+ * see server/history.ts
+ */
+export interface Recorder<State, Intent, Event> {
+  observe: (
+    state: State,
+    intent: Intent
+  ) => null | ((after: State) => null | Event);
+
+  record: (
+    game: GameId,
+    users: Record<Principal, P.User>,
+    ev: Event
+  ) => Promise<void>;
+}
 
 
 class Client {
   principal: Principal;
+  // nickname as of when they connected
+  nick: string;
   user: P.User | null;
   sync: boolean;
   socket: WebSocket;
   pingTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
-    principal: Principal,
+    account: Account,
     socket: WebSocket,
   ) {
-    this.principal = principal;
+    this.principal = account.id;
+    this.nick = account.nick;
     this.user = null;
     this.sync = false;
     this.socket = socket;
@@ -61,6 +84,7 @@ class Client {
   }
 
   close(): void {
+    clearTimeout(this.pingTimer);
     this.socket.close(wscode.DONE);
   }
 
@@ -113,15 +137,23 @@ class Game<
   // next user id to allocate
   next_uid: number = 0;
 
+  // see Recorder
+  recorder?: Recorder<State, Intent, any>;
+
   // shared with GameServer
   participation: Record<Principal, Set<GameId>>;
 
   // setTimeout() result for expiring this game
   expiry_timer: null | ReturnType<typeof setTimeout> = null;
 
-  // true if destruction has been triggered and this game is no longer
-  // responding to clients
-  zombie: boolean = false;
+  // setTimeout() result for saving this game
+  save_timer: null | ReturnType<typeof setTimeout> = null;
+
+  // database writes for this game; each one waits for those before it
+  writes: Promise<unknown> = Promise.resolve();
+
+  // removes this game from the server's memory
+  on_unload: () => void;
 
   /*
    * start a new game w/ no players
@@ -135,31 +167,43 @@ class Game<
     config: Config,
     owner: Principal,
     participation: Record<Principal, Set<GameId>>,
-    destroy: () => Promise<void>,
+    on_unload: () => void,
     state?: State,
     users?: Record<Principal, P.User>,
+    recorder?: Recorder<State, Intent, any>,
   ) {
     this.id = id;
     this.engine = engine;
     this.config = config;
     this.owner = owner;
     this.participation = participation;
-    this.destroy = this.destroy.bind(this, destroy);
+    this.on_unload = on_unload;
     this.state = state ?? this.engine.init(config);
     this.users = users ?? {};
+    this.next_uid = Math.max(-1, ...Object.values(this.users).map(u => u.id)) + 1;
+    this.recorder = recorder;
 
     this.reset_expiry();
   }
 
   /*
-   * mark a new update and reset the expiry timer
+   * restart the countdown to unloading this game
    */
   private reset_expiry() {
     if (this.expiry_timer !== null) {
       clearTimeout(this.expiry_timer);
     }
-    // @ts-ignore
-    this.expiry_timer = setTimeout(this.destroy, options.game_expiry);
+    this.expiry_timer = setTimeout(() => this.unload(), server_config.unload_after);
+  }
+
+  /*
+   * save this game soon
+   *
+   * changes come in bursts, so this waits for a moment to save them together
+   */
+  private save_soon() {
+    if (this.save_timer !== null) return;
+    this.save_timer = setTimeout(() => this.snapshot(), options.save_delay);
   }
 
   /////////////////////////////////////////////////////////////////////////////
@@ -170,8 +214,9 @@ class Game<
    * this marks them as present but not yet synchronized; they won't receive
    * updates until they ask for a reset
    */
-  hello(source: Client, nick: string): void {
+  hello(source: Client): void {
     const sid = source.principal;
+    const nick = source.nick;
     const known = sid in this.users;
 
     if (!known) {
@@ -215,6 +260,7 @@ class Game<
       verb: known ? "user:rejoin" : "user:join",
       who: source.user,
     });
+    if (!known) this.save_soon();
   }
 
   /*
@@ -226,6 +272,8 @@ class Game<
    * this function also handles translated protocol action broadcasts
    */
   update(source: Client, tx: P.TxID, intent: Intent) {
+    const recording = this.recorder?.observe(this.state, intent) ?? null;
+
     const result = this.engine.larp(
       this.state,
       intent,
@@ -251,6 +299,12 @@ class Game<
 
     this.state = state;
     this.reset_expiry();
+    this.save_soon();
+
+    const ev = recording?.(state) ?? null;
+    if (ev !== null) {
+      this.write('history', () => this.recorder.record(this.id, this.users, ev));
+    }
 
     for (let client of this.clients) {
       if (!client.sync) continue;
@@ -297,6 +351,9 @@ class Game<
    * them from the list of clients, and notify all clients appropriately
    */
   dispose(victim: Client) {
+    // we get here again when a socket that we closed finishes closing
+    if (!this.clients.includes(victim)) return;
+
     const sid = victim.principal;
 
     // remove the victim client
@@ -312,11 +369,14 @@ class Game<
     // if `victim` was the last client for a principal, mark that they're no
     // longer participating in this game
     if (!this.clients.find(cl => cl.principal === sid)) {
-      this.participation[sid].delete(this.id);
+      // this is unset if they left before saying hello
+      this.participation[sid]?.delete(this.id);
     }
 
-    // if no user was assigned yet, there's no reason to broadcast a part
+    // if no user was assigned yet, there's no reason to broadcast a part.
+    // likewise if they still have the game open somewhere else
     if (victim.user === null) return;
+    if (this.clients.find(cl => cl.user?.id === victim.user.id)) return;
 
     // broadcast the part.  de-syncing the victim above prevents us from
     // attempting to send messages over the closed socket.
@@ -370,6 +430,28 @@ class Game<
   }
 
   /*
+   * hand everything belonging to `from` over to `to`
+   *
+   * this is for guests signing in to an account.  if the account is already in
+   * this game, the guest's seat stays behind.
+   */
+  relink(from: Principal, to: Principal) {
+    if (this.owner === from) this.owner = to;
+    if (!(from in this.users) || to in this.users) return;
+
+    this.users[to] = this.users[from];
+    delete this.users[from];
+
+    for (let client of this.clients) {
+      if (client.principal === from) client.principal = to;
+    }
+    if (this.participation[from]?.delete(this.id)) {
+      (this.participation[to] ??= new Set()).add(this.id);
+    }
+    this.save_soon();
+  }
+
+  /*
    * broadcast a protocol action, including any associated engine effect
    */
   broadcast(source: Client, pa: P.ProtocolAction) {
@@ -401,30 +483,38 @@ class Game<
    *
    * the game takes ownership of the websocket at this point
    */
-  connect(session: Session.T, sock: WebSocket) {
-    if (this.zombie) return;
-
-    const client = new Client(session.id, sock);
+  connect(account: Account, sock: WebSocket) {
+    const client = new Client(account, sock);
     this.clients.push(client);
 
     // check the active games limit.  we do this after setting up the client
     // because this.kick() assumes the client has been materialized in our data
     // structures.
-    if (this.participation[session.id]?.size >= options.max_games) {
+    if (this.participation[account.id]?.size >= options.max_games) {
       return this.kick(
         client,
         `limit ${options.max_games} concurrent games`,
       );
     }
 
-    sock.on('message', (data: string) => {
-      const d = JSON.parse(data);
+    sock.on('message', data => {
+      let d: unknown;
+      try {
+        d = JSON.parse(data.toString());
+      } catch (err) {
+        return this.kick(client, 'invalid msg');
+      }
       const ClientMessage = P.ClientMessage(this.engine.Intent(this.state));
 
       P.on_decode(ClientMessage, d, msg => {
+        if (client.user === null &&
+            msg.verb !== "req:hello" &&
+            msg.verb !== "req:bye") {
+          return this.kick(client, 'say hello first');
+        }
         switch (msg.verb) {
           case "req:bye": this.bye(client); break;
-          case "req:hello": this.hello(client, msg.nick); break;
+          case "req:hello": this.hello(client); break;
           case "req:reset": this.reset(client); break
           case "req:update": this.update(client, msg.tx, msg.intent); break;
         }
@@ -439,65 +529,86 @@ class Game<
       });
     });
 
-    sock.on('close', (code: number, reason: string) => {
-      log.info('socket close', {code, reason, ...client.log_entry()});
-      if (code !== wscode.DONE) this.dispose(client);
+    sock.on('close', (code: number, reason: Buffer) => {
+      log.info('socket close', {
+        code, reason: reason.toString(), ...client.log_entry()});
+      this.dispose(client);
     });
   }
 
   /*
-   * write state into persistent storage
+   * queue up a database write; resolves to whether it worked
+   *
+   * failures get logged, and don't interrupt the game
    */
-  async snapshot() {
+  private write(what: string, fn: () => Promise<void>): Promise<boolean> {
+    const result = this.writes.then(fn).then(
+      () => true,
+      err => {
+        log.error(`${what} write failed: `, err);
+        return false;
+      }
+    );
+    this.writes = result;
+    return result;
+  }
+
+  /*
+   * write state into persistent storage; resolves to whether it worked
+   */
+  snapshot(): Promise<boolean> {
+    if (this.save_timer !== null) {
+      clearTimeout(this.save_timer);
+      this.save_timer = null;
+    }
+    return this.write('snapshot', () => this.save());
+  }
+
+  private async save() {
     const config = this.engine.Config.encode(this.config);
     const state = this.engine.State.encode(this.state);
+    const user_rows = o_map(
+      this.users,
+      (principal, user) => [this.id, principal, user.id, user.nick]
+    );
 
-    try {
-      await db.pool.query(
+    await db.transaction(async query => {
+      await query(
         'INSERT INTO games (id, config, owner, state, ts) ' +
         'VALUES ($1, $2, $3, $4, NOW()) ' +
         'ON CONFLICT (id) DO ' +
         'UPDATE SET config = $2, owner = $3, state = $4, ts = NOW()',
         [this.id, config, this.owner, state]
       );
-    } catch (err) {
-      log.error('snapshot failed (games): ', err);
-      return;
-    }
+      await query('DELETE FROM participation WHERE game = $1', [this.id]);
 
-    try {
-      const user_rows = o_map(
-        this.users,
-        (principal, user) => [this.id, principal, user.id, user.nick]
-      );
       if (user_rows.length > 0) {
-        await db.pool.query(db.format(
-          'INSERT INTO participation (game, principal, uid, nick) VALUES %L ' +
-          'ON CONFLICT DO NOTHING',
+        await query(db.format(
+          'INSERT INTO participation (game, principal, uid, nick) VALUES %L',
           user_rows,
         ));
       }
-    } catch (err) {
-      log.error('snapshot failed (participation): ', err);
-      return;
-    }
+    });
   }
 
   /*
-   * terminate this game
+   * save this game and drop it from memory, once nobody's using it
+   *
+   * it gets loaded again when someone comes back to it
    */
-  async destroy(callback: () => Promise<void>) {
-    this.zombie = true;
+  private async unload() {
+    let saved = false;
 
-    if (this.expiry_timer !== null) {
-      clearTimeout(this.expiry_timer);
+    if (this.clients.length === 0) {
+      saved = await this.snapshot();
     }
-    while (this.clients.length > 0) {
-      // we can't just iterate this.clients because client disposal involves
-      // removing the client from the array
-      this.bye(this.clients[0]);
+    // someone may have come back while we were saving
+    if (!saved || this.clients.length > 0 || this.save_timer !== null) {
+      this.reset_expiry();
+      return;
     }
-    return callback();
+    clearTimeout(this.expiry_timer);
+    this.on_unload();
   }
 }
 
@@ -523,7 +634,8 @@ export class GameServer<
   >
 > {
   engine: Eng;
-  ws: WebSocket.Server;
+  ws: WebSocketServer;
+  recorder?: Recorder<State, Intent, any>;
 
   games: Record<
     GameId,
@@ -536,9 +648,15 @@ export class GameServer<
   /*
    * attach to the provided http server to handle upgrade requests
    */
-  constructor(engine: Eng, server: http.Server, url_pref: string) {
+  constructor(
+    engine: Eng,
+    server: http.Server,
+    url_pref: string,
+    recorder?: Recorder<State, Intent, any>,
+  ) {
     this.engine = engine;
-    this.ws = new WebSocket.Server({noServer: true});
+    this.recorder = recorder;
+    this.ws = new WebSocketServer({noServer: true});
 
     server.on('upgrade', async (
       req: http.IncomingMessage,
@@ -559,6 +677,12 @@ export class GameServer<
         return bail('invalid uri', {uri: req.url});
       }
 
+      // is this someone we know about
+      const account = await get_account(req.headers);
+      if (account === null) {
+        return bail("no principal provided (log in first)");
+      }
+
       // is the game a real thing
       const game_id = matches[1];
       const game = await this.fetch_game(game_id);
@@ -566,37 +690,8 @@ export class GameServer<
         return bail(`no such game: ${game_id}`, {game: game_id});
       }
 
-      // is this someone we know about
-      let id: string | null = null;
-      let token: string | null = null;
-
-      for (let c of req.headers.cookie.split(';')) {
-        // sketchy cookie parsing let's gooooo
-        const matches = c.trim().match(/^([^=]*)=([^=]*)$/);
-        if (matches === null || matches.length !== 3) {
-          continue;
-        } else if (matches[1] === "id") {
-          id = matches[2];
-        } else if (matches[1] === "token") {
-          token = matches[2];
-        }
-      }
-
-      if (id === null || token === null) {
-        return bail("no principal provided (log in first)");
-      }
-
-      const session = await Session.get(id);
-      if (session === null) {
-        return bail(`no such session: ${id}`, {id});
-      }
-
-      if (token !== session.token) {
-        return bail(`invalid token: ${token}`, {token});
-      }
-
       this.ws.handleUpgrade(req, sock, head, async (ws: WebSocket) => {
-        this.ws.emit('connection', ws, req, game, session);
+        this.ws.emit('connection', ws, req, game, account);
       });
     });
 
@@ -605,9 +700,9 @@ export class GameServer<
       req: http.IncomingMessage,
       game: Game<Config, Intent, State, Action,
                  ClientState, Effect, UpdateError, Eng>,
-      session: Session.T
+      account: Account
     ) => {
-      return game.connect(session, ws);
+      return game.connect(account, ws);
     });
   }
 
@@ -617,7 +712,7 @@ export class GameServer<
    * returns the game id
    */
   begin_game(cfg: Config, owner: Principal): GameId {
-    const id = uuid.v4();
+    const id = randomUUID();
 
     this.games[id] = new Game(
       id,
@@ -625,7 +720,10 @@ export class GameServer<
       cfg,
       owner,
       this.participation,
-      async () => await this.delete_game(id),
+      () => this.unload_game(id),
+      undefined,
+      undefined,
+      this.recorder,
     );
     return id;
   }
@@ -655,7 +753,7 @@ export class GameServer<
     const config = P.on_decode(
       this.engine.Config, row.config,
       (config: Config) => config,
-      (e: any) => {
+      (e: any): null => {
         log.error('snapshot decode failed', {
           game: id,
           draw: P.draw_error(e),
@@ -669,7 +767,7 @@ export class GameServer<
     const state = P.on_decode(
       this.engine.State, row.state,
       (state: State) => state,
-      (e: any) => {
+      (e: any): null => {
         log.error('snapshot decode failed', {
           game: id,
           draw: P.draw_error(e),
@@ -706,34 +804,30 @@ export class GameServer<
       config,
       row.owner,
       this.participation,
-      async () => await this.delete_game(id),
+      () => this.unload_game(id),
       state,
       users,
+      this.recorder,
     );
   }
 
   /*
-   * delete all data for a game
-   *
-   * includes all persistent snapshots, user participation, and the game object
-   * itself from this.games
+   * forget about a game that's been saved
    */
-  async delete_game(id: GameId) {
-    if (!(id in this.games)) return;
-    if (this.games[id].clients.length > 0) return;
-
-    log.info('game deletion', {game: id});
-
-    try {
-      await db.pool.query('DELETE FROM games WHERE id = $1', [id]);
-    } catch (err) {
-      log.error('snapshot deletion failed: ', err);
-    }
+  private unload_game(id: GameId) {
+    log.info('game unloaded', {game: id});
 
     for (const principal in this.games[id].users) {
-      this.participation[principal].delete(id);
+      this.participation[principal]?.delete(id);
     }
     delete this.games[id];
+  }
+
+  /*
+   * move a guest's games over to the account they signed in to
+   */
+  relink(from: Principal, to: Principal) {
+    for (const game of Object.values(this.games)) game.relink(from, to);
   }
 
   /*

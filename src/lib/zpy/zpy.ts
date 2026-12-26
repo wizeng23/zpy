@@ -20,7 +20,7 @@ import assert from 'utils/assert'
 
 ///////////////////////////////////////////////////////////////////////////////
 
-export class Data<PlayerID extends keyof any> {
+export class Data<PlayerID extends string | number> {
   phase: ZPY.Phase = ZPY.Phase.INIT;
   // rule modifiers
   rules: ZPY.RuleModifiers;
@@ -92,14 +92,14 @@ export class Data<PlayerID extends keyof any> {
 
 export namespace Data {
 
-export type Type<PlayerID extends keyof any> = Exclude<
+export type Type<PlayerID extends string | number> = Exclude<
   Data<PlayerID>,
   keyof typeof Data
 >;
 
 }
 
-export class ZPY<PlayerID extends keyof any> extends Data<PlayerID> {
+export class ZPY<PlayerID extends string | number> extends Data<PlayerID> {
   // undo chains corresponding to `plays`
   undo_chains: Record<PlayerID, Hand.Node> = {} as any;
 
@@ -292,7 +292,7 @@ export class ZPY<PlayerID extends keyof any> extends Data<PlayerID> {
         this.phase !== ZPY.Phase.WAIT) {
       return ZPY.BadPhaseError.from('add_player', this.phase);
     }
-    if (this.players.find(p => p === player)) {
+    if (this.players.includes(player)) {
       return new ZPY.DuplicateActionError('already joined game');
     }
     if (this.nplayers >= options.max_players) {
@@ -311,6 +311,12 @@ export class ZPY<PlayerID extends keyof any> extends Data<PlayerID> {
     }
     if (this.phase === ZPY.Phase.WAIT) {
       this.order[player] = this.players.length - 1;
+
+      if (this.host === null) {
+        // everyone else was removed
+        this.host = player;
+        this.consensus = (new Set<PlayerID>()).add(player);
+      }
     }
   }
 
@@ -335,6 +341,18 @@ export class ZPY<PlayerID extends keyof any> extends Data<PlayerID> {
     }
     // we don't clear this.ranks in case the user rejoins.  we also don't need
     // to reset anything else; reset_round() will take care of it.
+
+    if (this.phase === ZPY.Phase.WAIT) {
+      this.consensus.delete(player);
+
+      if (player === this.host) {
+        // the next player on the same team hosts instead
+        const team = this.host_team.has(player) ? this.host_team : this.atk_team;
+        const rest = [...this.players.slice(idx), ...this.players.slice(0, idx)];
+        this.host = rest.find(p => team.has(p)) ?? rest[0] ?? null;
+        if (this.host !== null) this.consensus.add(this.host);
+      }
+    }
 
     if (player === this.owner) {
       // need a new owner; it doesn't really matter who
@@ -384,6 +402,31 @@ export class ZPY<PlayerID extends keyof any> extends Data<PlayerID> {
       return new ZPY.WrongPlayerError('game owner only');
     }
     this.rules = {...this.rules, ...rules};
+  }
+
+  /*
+   * Phase.INIT : {Action,Effect}.swap_players
+   *
+   * Swap two players' seats, which decide the teams if they're fixed.  Game
+   * owner only.
+   *
+   * We don't allow this between rounds, since fixed teams share a rank and the
+   * players would bring theirs along.
+   */
+  swap_players(player: PlayerID, a: PlayerID, b: PlayerID): ZPY.Result {
+    if (this.phase !== ZPY.Phase.INIT) {
+      return ZPY.BadPhaseError.from('swap_players', this.phase);
+    }
+    if (player !== this.owner) {
+      return new ZPY.WrongPlayerError('game owner only');
+    }
+    const i = this.players.indexOf(a);
+    const j = this.players.indexOf(b);
+    if (i < 0 || j < 0) {
+      return new ZPY.InvalidArgError('player not in game');
+    }
+    this.players[i] = b;
+    this.players[j] = a;
   }
 
   /*
@@ -1201,6 +1244,13 @@ export class ZPY<PlayerID extends keyof any> extends Data<PlayerID> {
       }
     }
     if (this.hands[this.identity ?? this.leader].pile.size === 0) {
+      if (!this.fixed_teams()) {
+        // if some friend never turned up (e.g., the card was in the kitty), we
+        // haven't assigned the attacking team yet
+        for (let p of this.players) {
+          if (!this.host_team.has(p)) this.atk_team.add(p);
+        }
+      }
       this.phase = ZPY.Phase.FINISH;
       return;
     }
@@ -1385,6 +1435,20 @@ export class ZPY<PlayerID extends keyof any> extends Data<PlayerID> {
   }
 
   /*
+   * Phase.WAIT : {Action,Effect}.unready
+   *
+   * Hold off on the next round because `player` went away.  They keep their
+   * seat.
+   */
+  unready(player: PlayerID): ZPY.Result {
+    if (this.phase !== ZPY.Phase.WAIT) {
+      return ZPY.BadPhaseError.from('unready', this.phase);
+    }
+    // the host is always ready, since they're the one who starts the round
+    if (player !== this.host) this.consensus.delete(player);
+  }
+
+  /*
    * Phase.WAIT : {Action,Effect}.next_round
    *
    * Start a new round.
@@ -1415,7 +1479,7 @@ export class ZPY<PlayerID extends keyof any> extends Data<PlayerID> {
   /*
    * Shallow copy `this` as a JSON-compatible object for serialization.
    */
-  static from<PlayerID extends keyof any>(
+  static from<PlayerID extends string | number>(
     data: Data.Type<PlayerID>
   ): ZPY<PlayerID> {
     const zpy = new ZPY<PlayerID>({} as ZPY.RuleModifiers);

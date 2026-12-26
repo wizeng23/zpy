@@ -8,6 +8,7 @@ import * as P from 'protocol/protocol'
 import { ZPY } from 'lib/zpy/zpy'
 import * as ZPYEngine from 'lib/zpy/engine'
 
+import { set_turn_icon } from 'utils/favicon'
 import { plural } from 'utils/string'
 
 import assert from 'utils/assert'
@@ -16,6 +17,56 @@ import assert from 'utils/assert'
 export class Instructions extends React.Component<Instructions.Props, {}> {
   constructor(props: Instructions.Props) {
     super(props);
+  }
+
+  componentDidMount() {
+    this.updateIcon();
+  }
+  componentDidUpdate() {
+    this.updateIcon();
+  }
+  componentWillUnmount() {
+    set_turn_icon(false);
+  }
+
+  updateIcon() {
+    const {me, phase, zpy} = this.props;
+    set_turn_icon(
+      zpy.players.includes(me.id) &&
+      // turns go by too quickly while drawing
+      phase !== ZPY.Phase.DRAW &&
+      this.isActive()
+    );
+  }
+
+  /*
+   * is there something for us to do?
+   */
+  isActive(): boolean {
+    const me = this.props.me.id;
+    const zpy = this.props.zpy;
+
+    switch (this.props.phase) {
+      case ZPY.Phase.INIT: return (
+        me === zpy.owner &&
+        zpy.players.length >= ZPY.min_players
+      );
+      case ZPY.Phase.DRAW: return true;
+      case ZPY.Phase.PREPARE: return !zpy.consensus.has(me);
+      case ZPY.Phase.KITTY: return me === zpy.host;
+      case ZPY.Phase.FRIEND: return me === zpy.host;
+      case ZPY.Phase.LEAD: return me === zpy.leader;
+      case ZPY.Phase.FLY: return !zpy.consensus.has(me);
+      case ZPY.Phase.FOLLOW: return zpy.cur_idx !== null
+        ? me === zpy.current()
+        : me === zpy.winning;
+      case ZPY.Phase.FINISH: return me === zpy.host;
+      case ZPY.Phase.WAIT: return me === zpy.host
+        ? zpy.has_consensus()
+        : !zpy.consensus.has(me) ;
+    }
+    assert(false);
+    return false;
   }
 
   render() {
@@ -29,29 +80,7 @@ export class Instructions extends React.Component<Instructions.Props, {}> {
       ↵ Enter
     </kbd>;
 
-    const is_active = (() => {
-      switch (this.props.phase) {
-        case ZPY.Phase.INIT: return (
-          me === zpy.owner &&
-          zpy.players.length >= ZPY.min_players
-        );
-        case ZPY.Phase.DRAW: return true;
-        case ZPY.Phase.PREPARE: return !zpy.consensus.has(me);
-        case ZPY.Phase.KITTY: return me === zpy.host;
-        case ZPY.Phase.FRIEND: return me === zpy.host;
-        case ZPY.Phase.LEAD: return me === zpy.leader;
-        case ZPY.Phase.FLY: return !zpy.consensus.has(me);
-        case ZPY.Phase.FOLLOW: return zpy.cur_idx !== null
-          ? me === zpy.current()
-          : me === zpy.winning;
-        case ZPY.Phase.FINISH: return me === zpy.host;
-        case ZPY.Phase.WAIT: return me === zpy.host
-          ? zpy.has_consensus()
-          : !zpy.consensus.has(me) ;
-      }
-      assert(false);
-      return false;
-    })();
+    const is_active = this.isActive();
 
     if (!is_active) {
       const text = (() => {
@@ -87,7 +116,7 @@ export class Instructions extends React.Component<Instructions.Props, {}> {
           case ZPY.Phase.FINISH:
             return <>waiting for the host to end the round</>;
           case ZPY.Phase.WAIT: return me === zpy.host
-            ? <>waiting for everyone else to be ready</>
+            ? <>waiting for everyone to come back and be ready</>
             : <>waiting for the host to start the round</>;
         }
         return null;

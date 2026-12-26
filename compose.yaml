@@ -1,0 +1,22 @@
+# local database for development and tests
+name: zpy
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: zpy
+      POSTGRES_PASSWORD: zpy
+      POSTGRES_DB: zpy
+    ports:
+      # not 5432, which a locally installed postgres may be using
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "zpy"]
+      interval: 1s
+      retries: 30
+
+volumes:
+  db:

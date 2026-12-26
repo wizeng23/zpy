@@ -2,10 +2,13 @@
  * ZPY homepage: set username and create games
  */
 import * as React from "react"
-import { Redirect } from 'react-router-dom';
-import axios from "axios"
+import { Navigate } from 'react-router';
 
 import { GameId } from 'server/server'
+
+import { AccountBar } from 'components/account/AccountBar'
+
+import * as api from 'utils/api'
 
 import 'styles/zpy/home.scss'
 
@@ -16,8 +19,13 @@ export class Home extends React.Component<{}, Home.State> {
 
     this.state = {
       pending: false,
-      game_id: null
+      game_id: null,
+      me: null,
     };
+  }
+
+  async componentDidMount() {
+    this.setState({me: await api.get<api.Me>('/api/me')});
   }
 
   renderNewGameButton() {
@@ -28,8 +36,10 @@ export class Home extends React.Component<{}, Home.State> {
     return <div
       className="create-game"
       onClick={async () => {
-        const response = await axios.post('/api/new_game');
-        this.setState((state, props) => ({...state, game_id: response.data}));
+        await api.ensure_account();
+        const response = await api.post('/api/new_game');
+        const game_id = await response.text();
+        this.setState((state, props) => ({...state, game_id}));
       }}
     >
       new game
@@ -38,9 +48,10 @@ export class Home extends React.Component<{}, Home.State> {
 
   render() {
     if (this.state.game_id !== null) {
-      return <Redirect push to={`/zpy/${this.state.game_id}`} />;
+      return <Navigate to={`/zpy/${this.state.game_id}`} />;
     }
     return <div className="home">
+      {this.state.me !== null && <AccountBar me={this.state.me} />}
       <div className="logo">
         <img
           className="tractor-icon"
@@ -79,6 +90,7 @@ export namespace Home {
 export type State = {
   pending: boolean;
   game_id: null | GameId;
+  me: null | api.Me;
 };
 
 }

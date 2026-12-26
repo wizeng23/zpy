@@ -5,7 +5,8 @@
  * then delegates the rest to Board
  */
 import * as React from 'react'
-import ReactModal = require('react-modal');
+import { flushSync } from 'react-dom'
+import ReactModal from 'react-modal'
 
 import * as P from 'protocol/protocol'
 import { GameId } from 'server/server'
@@ -21,6 +22,7 @@ import { LogArea } from 'components/zpy/LogArea'
 import { Reveal } from 'components/zpy/Reveal'
 import { ErrorMessage } from 'components/zpy/ErrorMessage'
 
+import * as api from 'utils/api'
 import * as options from 'options'
 import assert from 'utils/assert'
 
@@ -137,7 +139,7 @@ export class Game extends React.Component<Game.Props, Game.State> {
     setTimeout(() => {
       this.setState((state, props) => {
         if (error.id === state.pending_error?.id) {
-          return {pending_error: null};
+          return {pending_error: null as Game.State['pending_error']};
         }
       });
     }, err_duration_ms);
@@ -161,17 +163,20 @@ export class Game extends React.Component<Game.Props, Game.State> {
   }
 
   onReset(client: Client) {
-    if (client.state.phase === ZPY.Phase.INIT &&
-        !client.state.players.includes(client.me.id)) {
-      const err = client.attempt({
-        kind: 'add_player',
-        args: [client.me.id],
-      });
-    }
-    this.setState({client, done_reason: 'the game has ended'});
+    // subscribers read the props that this passes down, so it has to render
+    // before we call them
+    flushSync(() => {
+      this.setState({client, done_reason: 'the game has ended'});
+    });
 
     for (let callback of this.state.reset_subs) {
       callback(client.state);
+    }
+
+    const me = client.me.id;
+    if (client.state.phase === ZPY.Phase.INIT &&
+        !client.state.players.includes(me)) {
+      this.attempt({kind: 'add_player', args: [me]}, null, null);
     }
   }
 
@@ -181,7 +186,8 @@ export class Game extends React.Component<Game.Props, Game.State> {
     command: P.Command<ZPYEngine.Effect>,
     ctx?: T,
   ) {
-    this.setState({client});
+    // see onReset()
+    flushSync(() => this.setState({client}));
 
     if (command.kind === 'engine') {
       for (let callback of this.state.update_subs) {
@@ -299,6 +305,19 @@ export class Game extends React.Component<Game.Props, Game.State> {
     </div>;
   }
 
+  renderSignIn() {
+    if (!this.props.can_sign_in) return null;
+
+    return <div className="page-wrapper sign-in-wrapper" onClick={api.sign_in}>
+      <div
+        aria-label="sign in with Google to keep your games and stats"
+        data-balloon-pos="left"
+      >
+        <button className="link">sign in</button>
+      </div>
+    </div>;
+  }
+
   onClickPage(ev: React.MouseEvent | React.TouchEvent) {
     if (ev.defaultPrevented) return;
     if ('button' in ev && ev.button !== 0) return;
@@ -368,6 +387,7 @@ export class Game extends React.Component<Game.Props, Game.State> {
           <Help />
           {this.renderLogToggle()}
           {this.renderDoor()}
+          {this.renderSignIn()}
         </div>
         {this.renderGameLog()}
       </div>
@@ -389,6 +409,7 @@ export namespace Game {
 export type Props = {
   id: GameId;
   nick: string;
+  can_sign_in: boolean;
   path: string;
 };
 

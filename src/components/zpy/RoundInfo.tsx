@@ -23,6 +23,24 @@ class Column extends React.Component<Column.Props, {}> {
     super(props);
   }
 
+  /*
+   * between rounds, we wait for everyone to come back.  this lets people go on
+   * without someone who won't.
+   */
+  renderRemove() {
+    const pr = this.props;
+    if (pr.phase !== ZPY.Phase.WAIT || pr.user.id === pr.me.id) return null;
+    if (pr.ready && !pr.host) return null;
+
+    const onClick = () => {
+      if (!confirm(`continue without ${pr.user.nick}?`)) return;
+      pr.funcs.attempt({kind: 'rm_player', args: [pr.user.id]}, null, null);
+    };
+    return <button className="link remove-player" onClick={onClick}>
+      remove
+    </button>;
+  }
+
   render() {
     const pr = this.props;
 
@@ -62,6 +80,7 @@ class Column extends React.Component<Column.Props, {}> {
         hide_pts={pr.hide_pts}
         funcs={pr.funcs}
       />
+      {this.renderRemove()}
     </div>;
   }
 }

@@ -6,6 +6,7 @@ import {
 } from 'lib/zpy/trick';
 import { ZPY } from 'lib/zpy/zpy';
 
+import {describe, it} from 'node:test'
 import {expect} from 'chai';
 
 describe('ZPY', () => {
@@ -424,5 +425,90 @@ describe('ZPY', () => {
 
     expect_err(zpy.end_round(e), ZPY.WrongPlayerError);
     expect_ok(zpy.end_round(b));
+  });
+
+  it('assigns teams even if a friend never shows up', () => {
+    const zpy = new ZPY<PlayerID>();
+    zpy.set_debug();
+
+    const players = ['a', 'b', 'c', 'd'];
+    for (const p of players) expect_ok(zpy.add_player(p));
+    expect_ok(zpy.start_game('a'));
+
+    // skip to the end of the last trick, with the host still alone
+    const tr = new TrumpMeta(Suit.HEARTS, 2);
+    zpy.tr = tr;
+    zpy.host = 'a';
+    zpy.host_team = new Set(['a']);
+    zpy.kitty = [new CardBase(Suit.SPADES, Rank.A)];
+    zpy.leader = zpy.winning = 'b';
+    zpy.phase = ZPY.Phase.FOLLOW;
+    for (const p of players) {
+      zpy.hands[p] = new Hand(new CardPile([], tr));
+      zpy.points[p] = [];
+      zpy.plays[p] = Play.extract([new CardBase(Suit.SPADES, 3)], tr);
+    }
+    zpy.points['c'] = Array(13).fill(new CardBase(Suit.CLUBS, Rank.K));
+
+    expect_ok(zpy.collect_trick('b'));
+    expect([...zpy.atk_team]).to.have.members(['b', 'c', 'd']);
+
+    const outcome = zpy.compute_round_outcome(zpy.kitty);
+    expect(outcome.atk_points).to.equal(130);
+    expect(outcome.winner).to.equal('attacking');
+  });
+
+  it('only lets each player join once, even with id 0', () => {
+    const zpy = new ZPY<number>();
+    expect_ok(zpy.add_player(0));
+    expect(zpy.add_player(0)).instanceof(ZPY.DuplicateActionError);
+    expect(zpy.players).to.deep.equal([0]);
+  });
+
+  it('lets the owner rearrange fixed teams before the game starts', () => {
+    const zpy = new ZPY<PlayerID>({
+      ...ZPY.default_rules, team: ZPY.TeamSelectRule.FIXED
+    });
+    for (const p of ['a', 'b', 'c', 'd']) expect_ok(zpy.add_player(p));
+
+    expect_err(zpy.swap_players('b', 'b', 'c'), ZPY.WrongPlayerError);
+    expect_err(zpy.swap_players('a', 'b', 'x'), ZPY.InvalidArgError);
+    expect_ok(zpy.swap_players('a', 'b', 'c'));
+    expect(zpy.players).to.deep.equal(['a', 'c', 'b', 'd']);
+
+    expect_ok(zpy.start_game('a'));
+    expect(zpy.players).to.deep.equal(['a', 'c', 'b', 'd']);
+    expect(zpy.current()).to.equal('a');
+    expect_err(zpy.swap_players('a', 'b', 'c'), ZPY.BadPhaseError);
+  });
+
+  it('holds seats between rounds, and replaces a host who gets removed', () => {
+    const zpy = new ZPY<PlayerID>();
+    for (const p of ['a', 'b', 'c', 'd']) expect_ok(zpy.add_player(p));
+    expect_ok(zpy.start_game('a'));
+    zpy.players = ['a', 'b', 'c', 'd'];
+    zpy.order = {a: 0, b: 1, c: 2, d: 3};
+    zpy.phase = ZPY.Phase.WAIT;
+    zpy.host = 'b';
+    zpy.host_team = new Set(['b', 'd']);
+    zpy.atk_team = new Set(['a', 'c']);
+    zpy.consensus = new Set(['b']);
+
+    for (const p of ['a', 'c', 'd']) expect_ok(zpy.next_ready(p));
+    expect_ok(zpy.unready('c'));
+    expect_ok(zpy.unready('b')); // the host doesn't get ready
+    expect(zpy.players).to.deep.equal(['a', 'b', 'c', 'd']);
+    expect([...zpy.consensus]).to.have.members(['a', 'b', 'd']);
+    expect_err(zpy.next_round('b'), ZPY.InvalidPlayError);
+
+    expect_ok(zpy.rm_player('b'));
+    expect(zpy.host).to.equal('d');
+    expect([...zpy.consensus]).to.have.members(['a', 'd']);
+
+    for (const p of ['a', 'c', 'd']) expect_ok(zpy.rm_player(p));
+    expect(zpy.host).to.equal(null);
+    expect_ok(zpy.add_player('c'));
+    expect(zpy.host).to.equal('c');
+    expect(zpy.owner).to.equal('c');
   });
 });

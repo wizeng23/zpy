@@ -21,7 +21,9 @@ export class LogArea extends React.Component<LogArea.Props, LogArea.State> {
     this.onUpdate = this.onUpdate.bind(this);
 
     this.state = {log: []};
+  }
 
+  componentDidMount() {
     this.props.funcs.subscribeUpdate(this.onUpdate);
   }
 

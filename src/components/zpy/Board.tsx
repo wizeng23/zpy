@@ -42,6 +42,7 @@ export class Board extends React.Component<Board.Props, Board.State> {
           me={this.props.me}
           phase={zpy.phase}
           zpy={zpy}
+          users={this.props.users}
           funcs={this.props.funcs}
         />
       </div>

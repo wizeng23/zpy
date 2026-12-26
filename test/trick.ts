@@ -7,6 +7,7 @@ import {
 
 import * as c from 'test/common'
 
+import {describe, it} from 'node:test'
 import {expect} from 'chai'
 
 const cvt = (cs: CardBase[], tr: TrumpMeta) => cs.map(c => Card.from(c, tr));
