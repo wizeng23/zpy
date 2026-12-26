@@ -2,12 +2,13 @@
  * interactive play portion of the ZPY board
  */
 import * as React from 'react'
+import { flushSync } from 'react-dom'
 import {
   DragDropContext,
   Draggable, DraggableProvided, DraggableStateSnapshot,
   Droppable, DroppableProvided, DroppableStateSnapshot,
   DragStart, DropResult,
-} from 'react-beautiful-dnd'
+} from '@hello-pangea/dnd'
 
 import * as P from 'protocol/protocol'
 
@@ -22,6 +23,7 @@ import { card_width, CardArea, EmptyArea } from 'components/zpy/CardArea'
 import { ConfigArea } from 'components/zpy/ConfigArea'
 import { FriendSelector } from 'components/zpy/FriendSelector'
 import { Instructions } from 'components/zpy/Instructions'
+import { TeamArea } from 'components/zpy/TeamArea'
 
 import { isMac } from 'components/utils/platform'
 
@@ -90,12 +92,12 @@ export class PlayArea extends React.Component<
     }, props, hand, 0);
 
     this.state = PlayArea.validate(state);
-
-    this.props.funcs.subscribeReset(this.onReset);
-    this.props.funcs.subscribeUpdate(this.onUpdate);
   }
 
   componentDidMount() {
+    this.props.funcs.subscribeReset(this.onReset);
+    this.props.funcs.subscribeUpdate(this.onUpdate);
+
     window.addEventListener('click', this.onClickOut);
     window.addEventListener('touchend', this.onClickOut);
     window.addEventListener('keydown', this.onKeyDown);
@@ -303,7 +305,8 @@ export class PlayArea extends React.Component<
   onReset(zpy: ZPYEngine.ClientState) {
     const hand = zpy.hand(this.props.me.id);
 
-    this.setState((state, props) => {
+    // the auto options below read the updated state
+    flushSync(() => this.setState((state, props) => {
       const all_cards = PlayArea.filter(state);
       const {
         left: to_add,
@@ -317,7 +320,7 @@ export class PlayArea extends React.Component<
         state = PlayArea.withCardsRemoved(state, props, to_rm);
       }
       return {...state, action_pending: false};
-    });
+    }));
 
     // if this is a reconnect, apply all the auto options
     this.tryAutoSort();
@@ -335,8 +338,13 @@ export class PlayArea extends React.Component<
     switch (effect.kind) {
       case 'set_decks':
         this.setState({
+          config: {ndecks: zpy.ndecks, ...zpy.rules},
           fr_select: array_fill(zpy.ndecks, () => ({}))
         });
+        break;
+      case 'set_rule_mods':
+        // we don't see these unless we become the owner
+        this.setState({config: {ndecks: zpy.ndecks, ...zpy.rules}});
         break;
 
       case 'init_game':
@@ -370,7 +378,7 @@ export class PlayArea extends React.Component<
             ).both;
             return {
               ...PlayArea.withCardsRemoved(state, props, to_rm),
-              pending_cards: [],
+              pending_cards: [] as CardID[],
             };
           });
         } else if (me === effect.args[0]) {
@@ -384,7 +392,7 @@ export class PlayArea extends React.Component<
           // our fly passed, so remove the cards from our hand
           this.setState((state, props) => ({
             ...PlayArea.withCardsRemoved(state, props, state.pending_cards),
-            pending_cards: [],
+            pending_cards: [] as CardID[],
           }));
         }
         break;
@@ -1054,7 +1062,7 @@ export class PlayArea extends React.Component<
             ordered: hand_ordered,
             id_to_pos: id_to_pos(hand_ordered),
           },
-          ...play_areas.map(_ => ({ordered: [], id_to_pos: {}}))
+          ...play_areas.map(_ => ({ordered: [] as CardID[], id_to_pos: {}}))
         ],
         id_to_area: id_to_cns(hand_ordered, 0),
       }, props);
@@ -1299,13 +1307,28 @@ export class PlayArea extends React.Component<
   }
 
   renderSetupArea() {
-    if (this.props.me.id !== this.props.zpy.owner) return null;
+    const {me, zpy, users} = this.props;
+    const is_owner = me.id === zpy.owner;
+    const show_teams =
+      zpy.phase === ZPY.Phase.INIT &&
+      zpy.rules.team === ZPY.TeamSelectRule.FIXED;
 
-    return <ConfigArea
-      nplayers={this.props.zpy.players.length}
-      config={this.state.config}
-      onChange={this.onConfigChange}
-    />;
+    if (!is_owner && !show_teams) return null;
+
+    return <>
+      {is_owner && <ConfigArea
+        nplayers={zpy.players.length}
+        config={this.state.config}
+        onChange={this.onConfigChange}
+      />}
+      {show_teams && <TeamArea
+        players={zpy.players}
+        users={users}
+        onSwap={is_owner
+          ? (a, b) => this.attempt({kind: 'swap_players', args: [me.id, a, b]})
+          : null}
+      />}
+    </>;
   }
 
   onClickDeck(ev: React.MouseEvent | React.TouchEvent) {
@@ -1545,6 +1568,7 @@ export type UserOptions = {
 export type Props = {
   me: P.User;
   phase: ZPY.Phase;
+  users: P.User[];
   zpy: ZPYEngine.ClientState;
 
   funcs: EngineCallbacks<any>;

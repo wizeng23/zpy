@@ -2,6 +2,8 @@
  * toplevel import for ZPY
  */
 
+@use "sass:math";
+
 @use "dims";
 @use "card";
 
@@ -55,7 +57,7 @@ body {
   justify-items: flex-start;
 
   &.current {
-    @include rhythm.rh-border-full(0.5, 1rem / 8);
+    @include rhythm.rh-border-full(0.5, 1rem * 0.125);
     border-radius: rhythm.rh(0.5);
     border-style: solid;
     border-color: green;
@@ -111,6 +113,36 @@ body {
   }
 }
 
+.reaction-bubble {
+  position: absolute;
+  top: 50%;
+  left: rhythm.rh(1.625); // the middle of the avatar
+  z-index: 4;
+
+  width: rhythm.rh(3.75);
+  height: rhythm.rh(3.75);
+  border: rhythm.$px solid darkgrey;
+  border-radius: 50%;
+  background-color: white;
+
+  font-size: rhythm.rh(2.5);
+  line-height: rhythm.rh(3.75);
+  text-align: center;
+
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  // this should match `reaction_duration`
+  animation: reaction-pop 3s forwards;
+}
+
+@keyframes reaction-pop {
+  0% { transform: translate(-50%, -50%) scale(0); }
+  6% { transform: translate(-50%, -50%) scale(1.3); }
+  12% { transform: translate(-50%, -50%) scale(1); }
+  88% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
 .nick {
   @include rhythm.rh-padding-x(0.25);
 }
@@ -120,8 +152,8 @@ body {
   border-style: inset;
   border-color: initial;
 
-  @include rhythm.rh-padding-x(1/16);
-  @include rhythm.rh-margin-x(1/16);
+  @include rhythm.rh-padding-x(math.div(1, 16));
+  @include rhythm.rh-margin-x(math.div(1, 16));
 
   font: inherit;
 }
@@ -474,6 +506,38 @@ body {
   }
 }
 
+.team-area {
+  padding: rhythm.rh(0.5);
+  text-align: center;
+
+  .teams {
+    display: flex;
+    justify-content: center;
+    gap: rhythm.rh(1);
+    margin-bottom: rhythm.rh(0.25);
+  }
+  .team-list {
+    @include flex.column;
+    gap: rhythm.rh(0.25);
+  }
+  button {
+    min-width: rhythm.rh(6);
+    padding: rhythm.rh(0.25) rhythm.rh(0.5);
+    border: 1px solid black;
+    border-radius: rhythm.rh(0.25);
+    background-color: rgba(255, 255, 255, 0.65);
+    color: black;
+    font: inherit;
+
+    &:enabled {
+      cursor: pointer;
+    }
+    &.selected {
+      background-color: skyblue;
+    }
+  }
+}
+
 $-card-height-friend: card.height-for(card.$width-friend);
 
 /*
@@ -678,6 +742,56 @@ kbd {
 
 .page-wrapper {
   background-color: rgba(240, 240, 240, 0.5);
+}
+
+.reaction-wrapper {
+  position: relative;
+}
+
+.reaction-toggle {
+  width: rhythm.rh(2);
+  height: rhythm.rh(2);
+
+  font-size: rhythm.rh(1.625);
+  line-height: rhythm.rh(2);
+  text-align: center;
+
+  cursor: pointer;
+  user-select: none;
+}
+
+.reaction-picker {
+  position: absolute;
+  top: 0;
+  right: 100%;
+
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+
+  border: rhythm.$px solid darkgrey;
+  border-radius: rhythm.rh(0.5);
+  background-color: white;
+
+  > button {
+    padding: rhythm.rh(0.5);
+    border: none;
+    background: none;
+
+    font-size: rhythm.rh(1.75);
+    line-height: 1.2;
+    cursor: pointer;
+
+    &:hover, &:focus-visible {
+      background-color: rgb(225, 232, 240);
+    }
+
+    > kbd {
+      display: block;
+      width: fit-content;
+      margin: auto;
+      font-size: rhythm.rh(0.625);
+    }
+  }
 }
 
 .help-icon, .door-icon, .page-icon {

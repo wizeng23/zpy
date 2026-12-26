@@ -5,7 +5,7 @@ import * as React from "react"
 import {
   Draggable, DraggableProvided, DraggableStateSnapshot,
   Droppable, DroppableProvided, DroppableStateSnapshot,
-} from 'react-beautiful-dnd'
+} from '@hello-pangea/dnd'
 
 import { CardBase, Suit, Rank } from 'lib/zpy/cards'
 

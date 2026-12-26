@@ -18,13 +18,6 @@ export namespace ansi {
 }
 
 /*
- * convert every \ to \\
- */
-export function escape_backslashes(s: string): string {
-  return s.replace(/\\/g, '\\\\');
-}
-
-/*
  * simple, extremely non-cryptographic numeric hash
  */
 export function hash_code(s: string): number {

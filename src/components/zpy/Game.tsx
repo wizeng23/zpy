@@ -5,7 +5,8 @@
  * then delegates the rest to Board
  */
 import * as React from 'react'
-import ReactModal = require('react-modal');
+import { flushSync } from 'react-dom'
+import ReactModal from 'react-modal'
 
 import * as P from 'protocol/protocol'
 import { GameId } from 'server/server'
@@ -18,9 +19,11 @@ import { Client, EngineCallbacks } from 'components/zpy/common'
 import { Help } from 'components/zpy/Help'
 import { Board } from 'components/zpy/Board'
 import { LogArea } from 'components/zpy/LogArea'
+import { ActiveReaction, ReactionPicker } from 'components/zpy/Reactions'
 import { Reveal } from 'components/zpy/Reveal'
 import { ErrorMessage } from 'components/zpy/ErrorMessage'
 
+import * as api from 'utils/api'
 import * as options from 'options'
 import assert from 'utils/assert'
 
@@ -46,6 +49,7 @@ export class Game extends React.Component<Game.Props, Game.State> {
     this.onClickDoor = this.onClickDoor.bind(this);
     this.onClickPage = this.onClickPage.bind(this);
     this.closeReveal = this.closeReveal.bind(this);
+    this.onReact = this.onReact.bind(this);
 
     this.state = {
       client: null,
@@ -55,6 +59,9 @@ export class Game extends React.Component<Game.Props, Game.State> {
       pending_error: null,
       reveal_effects: [],
       log_open: false,
+
+      next_reaction_id: 0,
+      reactions: {},
 
       reset_subs: [],
       update_subs: [],
@@ -137,7 +144,7 @@ export class Game extends React.Component<Game.Props, Game.State> {
     setTimeout(() => {
       this.setState((state, props) => {
         if (error.id === state.pending_error?.id) {
-          return {pending_error: null};
+          return {pending_error: null as Game.State['pending_error']};
         }
       });
     }, err_duration_ms);
@@ -161,17 +168,20 @@ export class Game extends React.Component<Game.Props, Game.State> {
   }
 
   onReset(client: Client) {
-    if (client.state.phase === ZPY.Phase.INIT &&
-        !client.state.players.includes(client.me.id)) {
-      const err = client.attempt({
-        kind: 'add_player',
-        args: [client.me.id],
-      });
-    }
-    this.setState({client, done_reason: 'the game has ended'});
+    // subscribers read the props that this passes down, so it has to render
+    // before we call them
+    flushSync(() => {
+      this.setState({client, done_reason: 'the game has ended'});
+    });
 
     for (let callback of this.state.reset_subs) {
       callback(client.state);
+    }
+
+    const me = client.me.id;
+    if (client.state.phase === ZPY.Phase.INIT &&
+        !client.state.players.includes(me)) {
+      this.attempt({kind: 'add_player', args: [me]}, null, null);
     }
   }
 
@@ -181,7 +191,8 @@ export class Game extends React.Component<Game.Props, Game.State> {
     command: P.Command<ZPYEngine.Effect>,
     ctx?: T,
   ) {
-    this.setState({client});
+    // see onReset()
+    flushSync(() => this.setState({client}));
 
     if (command.kind === 'engine') {
       for (let callback of this.state.update_subs) {
@@ -190,7 +201,33 @@ export class Game extends React.Component<Game.Props, Game.State> {
       cb?.(command.effect, ctx);
 
       this.enqueueReveal(command.effect, client.state);
+    } else if (command.effect.verb === 'user:react') {
+      this.showReaction(command.effect.id, command.effect.reaction);
     }
+  }
+
+  onReact(reaction: P.Reaction) {
+    this.state.client.react(reaction);
+  }
+
+  /*
+   * show `who`'s reaction for a little while, replacing their last one
+   */
+  showReaction(who: P.UserID, reaction: P.Reaction) {
+    this.setState((state, props) => {
+      const id = state.next_reaction_id;
+
+      setTimeout(() => this.setState((state, props) => {
+        if (state.reactions[who]?.id !== id) return null;
+        const {[who]: _, ...reactions} = state.reactions;
+        return {reactions};
+      }), options.reaction_duration);
+
+      return {
+        next_reaction_id: id + 1,
+        reactions: {...state.reactions, [who]: {id, reaction}},
+      };
+    });
   }
 
   queueError(ue: ZPYEngine.UpdateError) {
@@ -299,6 +336,19 @@ export class Game extends React.Component<Game.Props, Game.State> {
     </div>;
   }
 
+  renderSignIn() {
+    if (!this.props.can_sign_in) return null;
+
+    return <div className="page-wrapper sign-in-wrapper" onClick={api.sign_in}>
+      <div
+        aria-label="sign in with Google to keep your games and stats"
+        data-balloon-pos="left"
+      >
+        <button className="link">sign in</button>
+      </div>
+    </div>;
+  }
+
   onClickPage(ev: React.MouseEvent | React.TouchEvent) {
     if (ev.defaultPrevented) return;
     if ('button' in ev && ev.button !== 0) return;
@@ -367,7 +417,10 @@ export class Game extends React.Component<Game.Props, Game.State> {
         <div className="sidebar-icons">
           <Help />
           {this.renderLogToggle()}
+          {client.state.players.includes(client.me.id) &&
+            <ReactionPicker onReact={this.onReact} />}
           {this.renderDoor()}
+          {this.renderSignIn()}
         </div>
         {this.renderGameLog()}
       </div>
@@ -376,6 +429,7 @@ export class Game extends React.Component<Game.Props, Game.State> {
         me={client.me}
         zpy={client.state}
         users={client.users}
+        reactions={this.state.reactions}
         funcs={this.funcs()}
       />
       {this.renderReveal()}
@@ -389,6 +443,7 @@ export namespace Game {
 export type Props = {
   id: GameId;
   nick: string;
+  can_sign_in: boolean;
   path: string;
 };
 
@@ -404,6 +459,9 @@ export type State = {
   };
   reveal_effects: ZPYEngine.Effect[];
   log_open: boolean;
+
+  next_reaction_id: number;
+  reactions: Record<P.UserID, ActiveReaction>;
 
   reset_subs: ((state: ZPYEngine.ClientState) => void)[];
   update_subs: ((effect: ZPYEngine.Effect) => void)[];

@@ -1,3 +1,5 @@
+import * as ZPYEngine from 'lib/zpy/engine'
+import { isOK } from 'utils/result'
 import {
   Suit, Rank, TrumpMeta, CardBase, Card, CardPile
 } from 'lib/zpy/cards';
@@ -6,6 +8,7 @@ import {
 } from 'lib/zpy/trick';
 import { ZPY } from 'lib/zpy/zpy';
 
+import {describe, it} from 'node:test'
 import {expect} from 'chai';
 
 describe('ZPY', () => {
@@ -424,5 +427,179 @@ describe('ZPY', () => {
 
     expect_err(zpy.end_round(e), ZPY.WrongPlayerError);
     expect_ok(zpy.end_round(b));
+  });
+
+  it('assigns teams even if a friend never shows up', () => {
+    const zpy = new ZPY<PlayerID>();
+    zpy.set_debug();
+
+    const players = ['a', 'b', 'c', 'd'];
+    for (const p of players) expect_ok(zpy.add_player(p));
+    expect_ok(zpy.start_game('a'));
+
+    // skip to the end of the last trick, with the host still alone
+    const tr = new TrumpMeta(Suit.HEARTS, 2);
+    zpy.tr = tr;
+    zpy.host = 'a';
+    zpy.host_team = new Set(['a']);
+    zpy.kitty = [new CardBase(Suit.SPADES, Rank.A)];
+    zpy.leader = zpy.winning = 'b';
+    zpy.phase = ZPY.Phase.FOLLOW;
+    for (const p of players) {
+      zpy.hands[p] = new Hand(new CardPile([], tr));
+      zpy.points[p] = [];
+      zpy.plays[p] = Play.extract([new CardBase(Suit.SPADES, 3)], tr);
+    }
+    zpy.points['c'] = Array(13).fill(new CardBase(Suit.CLUBS, Rank.K));
+
+    expect_ok(zpy.collect_trick('b'));
+    expect([...zpy.atk_team]).to.have.members(['b', 'c', 'd']);
+
+    const outcome = zpy.compute_round_outcome(zpy.kitty);
+    expect(outcome.atk_points).to.equal(130);
+    expect(outcome.winner).to.equal('attacking');
+  });
+
+  it('only lets each player join once, even with id 0', () => {
+    const zpy = new ZPY<number>();
+    expect_ok(zpy.add_player(0));
+    expect(zpy.add_player(0)).instanceof(ZPY.DuplicateActionError);
+    expect(zpy.players).to.deep.equal([0]);
+  });
+
+  it('lets the owner rearrange fixed teams before the game starts', () => {
+    const zpy = new ZPY<PlayerID>({
+      ...ZPY.default_rules, team: ZPY.TeamSelectRule.FIXED
+    });
+    for (const p of ['a', 'b', 'c', 'd']) expect_ok(zpy.add_player(p));
+
+    expect_err(zpy.swap_players('b', 'b', 'c'), ZPY.WrongPlayerError);
+    expect_err(zpy.swap_players('a', 'b', 'x'), ZPY.InvalidArgError);
+    expect_ok(zpy.swap_players('a', 'b', 'c'));
+    expect(zpy.players).to.deep.equal(['a', 'c', 'b', 'd']);
+
+    expect_ok(zpy.start_game('a'));
+    expect(zpy.players).to.deep.equal(['a', 'c', 'b', 'd']);
+    expect(zpy.current()).to.equal('a');
+    expect_err(zpy.swap_players('a', 'b', 'c'), ZPY.BadPhaseError);
+  });
+
+  it('holds seats between rounds, and replaces a host who gets removed', () => {
+    const zpy = new ZPY<PlayerID>();
+    for (const p of ['a', 'b', 'c', 'd']) expect_ok(zpy.add_player(p));
+    expect_ok(zpy.start_game('a'));
+    zpy.players = ['a', 'b', 'c', 'd'];
+    zpy.order = {a: 0, b: 1, c: 2, d: 3};
+    zpy.phase = ZPY.Phase.WAIT;
+    zpy.host = 'b';
+    zpy.host_team = new Set(['b', 'd']);
+    zpy.atk_team = new Set(['a', 'c']);
+    zpy.consensus = new Set(['b']);
+
+    for (const p of ['a', 'c', 'd']) expect_ok(zpy.next_ready(p));
+    expect_ok(zpy.unready('c'));
+    expect_ok(zpy.unready('b')); // the host doesn't get ready
+    expect(zpy.players).to.deep.equal(['a', 'b', 'c', 'd']);
+    expect([...zpy.consensus]).to.have.members(['a', 'b', 'd']);
+    expect_err(zpy.next_round('b'), ZPY.InvalidPlayError);
+
+    expect_ok(zpy.rm_player('b'));
+    expect(zpy.host).to.equal('d');
+    expect([...zpy.consensus]).to.have.members(['a', 'd']);
+
+    for (const p of ['a', 'c', 'd']) expect_ok(zpy.rm_player(p));
+    expect(zpy.host).to.equal(null);
+    expect_ok(zpy.add_player('c'));
+    expect(zpy.host).to.equal('c');
+    expect(zpy.owner).to.equal('c');
+  });
+
+  it('only lets people act as themselves', () => {
+    const users = [0, 1, 2, 3].map(id => ({id, nick: '' + id}));
+    const zpy = ZPYEngine.init(ZPY.default_rules);
+    const attempt = (who: number, intent: ZPYEngine.Intent) =>
+      isOK(ZPYEngine.larp(zpy, intent, users[who], users));
+
+    for (const {id} of users) {
+      expect(attempt(id, {kind: 'add_player', args: [id]})).to.equal(true);
+    }
+    expect(attempt(1, {kind: 'swap_players', args: [0, 1, 2]})).to.equal(false);
+    expect(attempt(1, {kind: 'rm_player', args: [2]})).to.equal(false);
+    expect(attempt(0, {kind: 'swap_players', args: [0, 1, 2]})).to.equal(true);
+
+    zpy.phase = ZPY.Phase.WAIT;
+    zpy.host = 0;
+    zpy.consensus = new Set([0, 1]);
+    expect(attempt(2, {kind: 'unready', args: [1]})).to.equal(false);
+    // 1 is ready, but 3 isn't back yet
+    expect(attempt(2, {kind: 'rm_player', args: [1]})).to.equal(false);
+    expect(attempt(2, {kind: 'rm_player', args: [3]})).to.equal(true);
+    expect(attempt(3, {kind: 'rm_player', args: [2]})).to.equal(false);
+  });
+
+  it('can let people keep their triples', () => {
+    const tr = new TrumpMeta(Suit.HEARTS, 2);
+    const S = (...ranks: number[]) =>
+      ranks.map(r => new CardBase(Suit.SPADES, r));
+    const D = (...ranks: number[]) =>
+      ranks.map(r => new CardBase(Suit.DIAMONDS, r));
+
+    // whether `play` is a legal way to follow `lead`
+    const legal = (
+      tuple: ZPY.TupleBreakRule,
+      lead: CardBase[],
+      hand: CardBase[],
+      play: CardBase[],
+    ): boolean => {
+      const zpy = new ZPY<PlayerID>({...ZPY.default_rules, tuple});
+      zpy.set_debug();
+      for (const p of ['a', 'b', 'c', 'd']) expect_ok(zpy.add_player(p));
+      expect_ok(zpy.start_game('a'));
+      zpy.tr = tr;
+      zpy.phase = ZPY.Phase.FOLLOW;
+      zpy.leader = zpy.winning = 'a';
+      zpy.lead = Play.extract(lead, tr).fl();
+      zpy.plays = {a: zpy.lead} as any;
+      zpy.cur_idx = zpy.order['b'];
+      zpy.hands['b'] = new Hand(new CardPile(hand, tr));
+
+      const before = zpy.hands['b'].pile.toString();
+      const result = zpy.follow_lead('b', Play.extract(play, tr));
+      const ok = !(result instanceof ZPY.Error);
+
+      // taking it back restores the hand, as does an illegal play
+      if (ok) expect_ok(zpy.undo_play('b'));
+      expect(zpy.hands['b'].pile.toString()).to.equal(before);
+      return ok;
+    };
+    const {BREAK, KEEP} = ZPY.TupleBreakRule;
+    const pair = S(3, 3);
+
+    // keeping a triple
+    const hand = [...S(7, 7, 7, 8, 9), ...D(4, 4)];
+    expect(legal(BREAK, pair, hand, S(8, 9))).to.equal(false);
+    expect(legal(KEEP, pair, hand, S(8, 9))).to.equal(true);
+    // it's still fine to break it up for the pair, but not for a single
+    expect(legal(BREAK, pair, hand, S(7, 7))).to.equal(true);
+    expect(legal(KEEP, pair, hand, S(7, 7))).to.equal(true);
+    expect(legal(KEEP, pair, hand, S(7, 8))).to.equal(false);
+    // we still have to follow suit
+    expect(legal(KEEP, pair, hand, D(4, 4))).to.equal(false);
+    expect(legal(KEEP, pair, S(7, 7, 7, 8), S(7, 7))).to.equal(true);
+    expect(legal(KEEP, pair, S(7, 7, 7, 8), S(7, 8))).to.equal(false);
+
+    // actual pairs still have to be played
+    const mixed = S(5, 5, 7, 7, 7, 8, 9);
+    expect(legal(KEEP, pair, mixed, S(8, 9))).to.equal(false);
+    expect(legal(KEEP, pair, mixed, S(5, 5))).to.equal(true);
+    const tractor = S(3, 3, 4, 4);
+    expect(legal(KEEP, tractor, mixed, S(5, 5, 8, 9))).to.equal(true);
+    expect(legal(BREAK, tractor, mixed, S(5, 5, 8, 9))).to.equal(false);
+
+    // same for four of a kind when a triple is led, but not triples
+    const quad = S(7, 7, 7, 7, 8, 9, 10);
+    expect(legal(BREAK, S(3, 3, 3), quad, S(8, 9, 10))).to.equal(false);
+    expect(legal(KEEP, S(3, 3, 3), quad, S(8, 9, 10))).to.equal(true);
+    expect(legal(KEEP, S(3, 3, 3), hand, S(7, 8, 9))).to.equal(false);
   });
 });

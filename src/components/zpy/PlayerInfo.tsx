@@ -10,7 +10,6 @@
  *   - is it P's turn?
  */
 import * as React from 'react'
-import axios from "axios"
 
 import * as P from 'protocol/protocol'
 import { GameId } from 'server/server'
@@ -18,7 +17,9 @@ import { GameId } from 'server/server'
 import { ZPY } from 'lib/zpy/zpy'
 
 import { Editable } from 'components/common/Editable'
+import { ActiveReaction, ReactionBubble } from 'components/zpy/Reactions'
 
+import * as api from 'utils/api'
 import { hash_code } from 'utils/string'
 
 import * as options from 'options'
@@ -66,12 +67,8 @@ export class PlayerInfo extends React.Component<
     nick = nick.trim();
 
     (async () => {
-      const response = await axios.post(
-        '/api/set_nick',
-        JSON.stringify({nick}),
-        {headers: {'Content-Type': 'application/json'}}
-      );
-      if (!response.data) console.error('failed to set nickname');
+      const response = await api.post('/api/set_nick', {nick});
+      if (!await response.json()) console.error('failed to set nickname');
     })();
 
     this.setState({nick});
@@ -157,6 +154,7 @@ export class PlayerInfo extends React.Component<
         src={`/static/png/avatars/${avatar_id}.png`}
       />
       {this.renderSelfIcon()}
+      <ReactionBubble active={pr.reaction} />
       {this.renderNick()}
       {this.renderTeamIcon()}
     </div>;
@@ -176,6 +174,7 @@ export type Props = {
   current: boolean;
   host: boolean;
   team: null | 'host' | 'attacking';
+  reaction: null | ActiveReaction;
 };
 
 export type State = {

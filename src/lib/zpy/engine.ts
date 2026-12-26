@@ -48,6 +48,7 @@ const cd_PartialConfig = C.partial({
   undo: P.Enum<ZPY.UndoPlayRule>(ZPY.UndoPlayRule),
   trash: P.Enum<ZPY.TrashKittyRule>(ZPY.TrashKittyRule),
   team: P.Enum<ZPY.TeamSelectRule>(ZPY.TeamSelectRule),
+  tuple: P.Enum<ZPY.TupleBreakRule>(ZPY.TupleBreakRule),
 });
 export const Config: C.Codec<ZPY.RuleModifiers> = C.make(
   D.parse(
@@ -336,6 +337,10 @@ export const set_rule_mods = C.type({
   kind: C.literal('set_rule_mods'),
   args: C.tuple(PlayerID, cd_PartialConfig),
 });
+export const swap_players = C.type({
+  kind: C.literal('swap_players'),
+  args: C.tuple(PlayerID, PlayerID, PlayerID),
+});
 export const set_rank = C.type({
   kind: C.literal('set_rank'),
   args: C.tuple(PlayerID, P.Enum<Rank>(Rank)),
@@ -410,6 +415,7 @@ export const end_round = trivial('end_round');
 export const finish = card_arr('finish');
 
 export const next_ready = trivial('next_ready');
+export const unready = trivial('unready');
 export const next_round = trivial('next_round');
 
 }
@@ -419,6 +425,7 @@ const Intent_ = (tr: TrumpMeta) => C.sum('kind')({
   'rm_player': A.rm_player,
   'set_decks': A.set_decks,
   'set_rule_mods': A.set_rule_mods,
+  'swap_players': A.swap_players,
   'set_rank': A.set_rank,
   'start_game': A.start_game,
   'draw_card': A.draw_card,
@@ -435,6 +442,7 @@ const Intent_ = (tr: TrumpMeta) => C.sum('kind')({
   'collect_trick': A.collect_trick,
   'end_round': A.end_round,
   'next_ready': A.next_ready,
+  'unready': A.unready,
   'next_round': A.next_round,
 });
 
@@ -453,6 +461,7 @@ const Effect_ = (tr: TrumpMeta) => C.sum('kind')({
   'rm_player': A.rm_player,
   'set_decks': A.set_decks,
   'set_rule_mods': A.set_rule_mods,
+  'swap_players': A.swap_players,
   'set_rank': A.set_rank,
   'init_game': A.init_game,
   'add_to_hand': A.add_to_hand,
@@ -473,6 +482,7 @@ const Effect_ = (tr: TrumpMeta) => C.sum('kind')({
   'collect_trick': A.collect_trick,
   'finish': A.finish,
   'next_ready': A.next_ready,
+  'unready': A.unready,
   'next_round': A.next_round,
 });
 
@@ -521,10 +531,13 @@ export const describe_effect = (
             case 'undo': return `${k} = ${ZPY.UndoPlayRule[v]}`;
             case 'trash': return `${k} = ${ZPY.TrashKittyRule[v]}`;
             case 'team': return `${k} = ${ZPY.TeamSelectRule[v]}`;
+            case 'tuple': return `${k} = ${ZPY.TupleBreakRule[v]}`;
           }
           return '';
         }
       ).map(s => s.toLowerCase().replace('_', '-')).join(',')}`;
+    case 'swap_players':
+      return `${agent} swapped ${name(eff.args[1])} and ${name(eff.args[2])}`;
     case 'set_rank':
       return `${agent} changed their rank to ${rank_to_string(eff.args[1])}`;
     case 'init_game':
@@ -571,6 +584,8 @@ export const describe_effect = (
       return `${agent} ended the game`;
     case 'next_ready':
       return `${agent} is ready for the next round`;
+    case 'unready':
+      return `${agent} stepped away`;
     case 'next_round':
       return 'round started';
   }
@@ -591,18 +606,11 @@ export const predict = (
   me: P.User,
 ): null | Result<{effect: Effect, state: ClientState}, UpdateError> => {
   switch (intent.kind) {
-    case 'add_player': {
-      const result = state[intent.kind](...intent.args);
-      return (result instanceof ZPY.Error)
-        ? Err(result)
-        : OK({effect: intent, state});
-    }
-    case 'rm_player': {
-      const result = state[intent.kind](...intent.args);
-      return (result instanceof ZPY.Error)
-        ? Err(result)
-        : OK({effect: intent, state});
-    }
+    // the order people join in decides who owns the game, and only the server
+    // knows it
+    case 'add_player': break;
+    case 'rm_player': break;
+    case 'swap_players': break;
     case 'set_decks': {
       const result = state[intent.kind](...intent.args);
       return (result instanceof ZPY.Error)
@@ -661,6 +669,7 @@ export const predict = (
     }
     case 'end_round': break;
     case 'next_ready': break;
+    case 'unready': break;
     case 'next_round': break;
   }
   return null;
@@ -675,12 +684,14 @@ export const translate = (
     case 'user:join': break;
     case 'user:rejoin': break;
     case 'user:nick': break;
+    case 'user:react': break;
     case 'user:part':
-      if (state.phase !== ZPY.Phase.INIT &&
-          state.phase !== ZPY.Phase.WAIT) {
-        return null;
+      // once the game starts, we hold people's seats until they come back
+      switch (state.phase) {
+        case ZPY.Phase.INIT: return {kind: 'rm_player', args: [who.id]};
+        case ZPY.Phase.WAIT: return {kind: 'unready', args: [who.id]};
       }
-      return {kind: 'rm_player', args: [who.id]};
+      return null;
   }
   return null;
 };
@@ -717,6 +728,18 @@ export const larp = (
 
   const p = intent.args[0];
 
+  // people can only act as themselves, except that between rounds, players can
+  // remove others who aren't back yet
+  const can_remove =
+    intent.kind === 'rm_player' &&
+    state.phase === ZPY.Phase.WAIT &&
+    state.players.includes(who.id) &&
+    (p === state.host || !state.consensus.has(p));
+
+  if (p !== who.id && !can_remove) {
+    return Err(new ZPY.WrongPlayerError('cannot act as another player'));
+  }
+
   switch (intent.kind) {
     case 'add_player': {
       const result = state[intent.kind](...intent.args);
@@ -734,6 +757,11 @@ export const larp = (
       return OK([state, everyone(intent)]);
     }
     case 'set_rule_mods': {
+      const result = state[intent.kind](...intent.args);
+      if (result instanceof ZPY.Error) return Err(result);
+      return OK([state, everyone(intent)]);
+    }
+    case 'swap_players': {
       const result = state[intent.kind](...intent.args);
       if (result instanceof ZPY.Error) return Err(result);
       return OK([state, everyone(intent)]);
@@ -830,6 +858,11 @@ export const larp = (
       if (result instanceof ZPY.Error) return Err(result);
       return OK([state, everyone(intent)]);
     }
+    case 'unready': {
+      const result = state[intent.kind](...intent.args);
+      if (result instanceof ZPY.Error) return Err(result);
+      return OK([state, everyone(intent)]);
+    }
     case 'next_round': {
       const result = state[intent.kind](...intent.args);
       if (result instanceof ZPY.Error) return Err(result);
@@ -852,6 +885,7 @@ export const apply_client = (
         case 'user:rejoin': return OK(state);
         case 'user:part': return OK(state);
         case 'user:nick': return OK(state);
+        case 'user:react': return OK(state);
       }
       break;
     }
@@ -873,6 +907,10 @@ export const apply_client = (
           return (result instanceof ZPY.Error) ? Err(result) : OK(state);
         }
         case 'set_rule_mods': {
+          const result = state[effect.kind](...effect.args);
+          return (result instanceof ZPY.Error) ? Err(result) : OK(state);
+        }
+        case 'swap_players': {
           const result = state[effect.kind](...effect.args);
           return (result instanceof ZPY.Error) ? Err(result) : OK(state);
         }
@@ -953,6 +991,10 @@ export const apply_client = (
           return (result instanceof ZPY.Error) ? Err(result) : OK(state);
         }
         case 'next_ready': {
+          const result = state[effect.kind](...effect.args);
+          return (result instanceof ZPY.Error) ? Err(result) : OK(state);
+        }
+        case 'unready': {
           const result = state[effect.kind](...effect.args);
           return (result instanceof ZPY.Error) ? Err(result) : OK(state);
         }

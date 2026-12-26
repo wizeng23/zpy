@@ -135,7 +135,7 @@ export class Editable extends React.Component<Editable.Props, Editable.State> {
       </div>;
     }
 
-    return <div ref={node => this.parent = node}>
+    return <div ref={node => { this.parent = node; }}>
       <input
         className={`${className}-edit`}
         type="text"
@@ -150,7 +150,7 @@ export class Editable extends React.Component<Editable.Props, Editable.State> {
         onKeyDown={this.onKeyDown}
       />
       <div
-        ref={node => this.sizer = node}
+        ref={node => { this.sizer = node; }}
         className={`${className}-sizer`}
         style={{
           visibility: "hidden",

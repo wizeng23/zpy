@@ -7,77 +7,80 @@ fluid partnership variant of the game outlined [here][wk].
 
 the author's ZPY server can be found at [https://zpy.mxawng.com][zpy].
 
-setup
------
+local development
+-----------------
 
-it's possible to host your own ZPY server if you wish.  the following
-instructions assume a debian/ubuntu linux distro, but only very slightly.
+you'll need node 26 (see `.nvmrc`) and docker, which runs the database.
 
-ZPY requires nodejs and postgres, and the instructions here assume you have an
-nginx server on a host which runs systemd.
-
-begin by cloning the zpy repository:
-
-    git clone https://github.com/mxw/zpy.git
-
-then install npm packages and run webpack:
-
-    cd zpy
     npm install
-    npm run build
+    npm run dev
 
-next, make a unix user which the node server will run as:
+then open http://localhost:5173.  the page and the server both reload when you
+change something, and running games survive the reload.  to play against
+yourself, open the game in several browser profiles or private windows; tabs in
+the same window all count as the same player.
 
-    sudo adduser zpy
+to use your own postgres instead of docker, set `ZPY_DATABASE_URL`.
 
-then create the database and set appropriate permissions:
+everyone plays as a guest unless you set up google sign-in; see below.
 
-    su - postgres
-    createdb zpydb
-    createuser zpy
-    psql
+testing
+-------
 
-    # in psql client
-    GRANT CONNECT ON DATABASE zpydb TO zpy;
-    \q
+    npm test            # game rules
+    npm run test:bots   # bots playing whole rounds; checks history and stats
+    npm run test:e2e    # browsers playing and signing in on a real server
+    npm run check       # everything, including types
 
-note that ZPY's out-of-box configuration assumes postgres is configured with
-peer authentication.  if this is undesirable on your system, simply add the
-relevant environment variables to the `zpy.service` you deploy.
+the browser tests need `npx playwright install chromium` once.  set `DEBUG=1` to
+see the server's logs.
 
-for whatever reason, the out-of-box configuration assumes your files all live
-in `/usr/local/lib`, so copy them there:
+hosting
+-------
 
-    sudo mkdir /usr/local/lib/zpy
-    sudo cp -rf dist /usr/local/lib/zpy
-    sudo cp -rf assets /usr/local/lib/zpy
+ZPY is one docker image plus a postgres database.  it's configured with
+environment variables:
 
-publish the nginx and systemd configs:
+- `DATABASE_URL`: the postgres to use
+- `PUBLIC_URL`: where players reach the site, e.g., `https://zpy.example.com`;
+  used for link previews and sign-in
+- `AUTH_SECRET`: a long random string for signing login cookies, e.g., from
+  `openssl rand -base64 33`; changing it signs everyone out
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: optional; see below
+- `PORT`: defaults to 8080
 
-    sudo cp conf/zpy.nginx /etc/nginx/sites-available/zpy
-    sudo ln -s /etc/nginx/sites-available/zpy /etc/nginx/sites-enabled/zpy
+run exactly one instance, since games live in its memory.  it saves them to the
+database a couple of seconds after each change, and when it gets a SIGTERM.
+in production, it must be served over https.
 
-    sudo cp conf/zpy.service /lib/systemd/system/zpy.service
-    sudo cp conf/zpy-async.service /lib/systemd/system/zpy-async.service
-    sudo cp conf/zpy-async.timer /lib/systemd/system/zpy-async.timer
+`railway.json` sets all this up on [railway][rw]:
 
-you'll probably want to change the nginx `server_name` and obtain TLS certs.
+    railway login
+    railway init --name tractor
+    railway add --database postgres
+    railway add --service tractor
+    railway variable set --service tractor 'DATABASE_URL=${{Postgres.DATABASE_URL}}'
+    railway up --service tractor
+    railway domain --service tractor
 
-finally, start the ZPY server:
+then set `PUBLIC_URL` to `https://${{RAILWAY_PUBLIC_DOMAIN}}`, and
+`AUTH_SECRET`.
 
-    sudo systemctl reload nginx
-    sudo systemctl enable zpy zpy-async.timer
-    sudo systemctl start zpy zpy-async.timer
+google sign-in
+--------------
 
-logs can be monitored via
+create an oauth client of type "web application" in the [google cloud
+console][gc], with these authorized redirect uris:
 
-    sudo journalctl -u zpy
+    http://localhost:5173/api/auth/callback/google
+    https://<your domain>/api/auth/callback/google
 
-nixops
-------
-
-it's possible to spin up a ZPY instance using nix.  i have no idea how, though.
+then set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, either on the server or,
+for local development, in a file called `.env`.  the sign-in buttons show up
+once both are set.
 
 
 [wk]: https://en.wikipedia.org/wiki/Sheng_ji
 [zpy]: https://zpy.mxawng.com
+[rw]: https://railway.com
+[gc]: https://console.cloud.google.com/auth/clients

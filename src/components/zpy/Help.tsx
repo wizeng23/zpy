@@ -75,6 +75,9 @@ export function Help(props: {}) {
 
         <div className="help-key">{shift}+<kbd>r</kbd></div>
         <div><u>r</u>eset all cards back to your hand</div>
+
+        <div className="help-key"><kbd>1</kbd> to <kbd>8</kbd></div>
+        <div>send everyone a reaction</div>
       </div>
 
       <h3>credits</h3>

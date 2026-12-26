@@ -4,6 +4,7 @@ import {
 
 import * as c from 'test/common'
 
+import {describe, it} from 'node:test'
 import {expect} from 'chai'
 
 describe('Card', () => {

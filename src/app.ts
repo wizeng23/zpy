@@ -2,18 +2,19 @@ import * as ZPYEngine from 'lib/zpy/engine'
 
 import { GameServer, GameId } from 'server/server'
 import * as db from 'server/db'
-import * as Session from 'server/session'
+import * as accounts from 'server/auth'
+import * as history from 'server/history'
+import * as migrations from 'server/migrations'
+import { session_regex } from 'server/types'
 
 import { ZPY } from 'lib/zpy/zpy'
 
-import { escape_backslashes } from 'utils/string';
-
-import CookieParser from 'cookie-parser'
-import express from 'express'
+import { toNodeHandler } from 'better-auth/node'
+import express, { Request, Response } from 'express'
 import * as HTTP from 'http'
-import * as WebSocket from 'ws'
-import * as os from 'os'
+import { readFile } from 'fs/promises'
 
+import * as config from 'server/config'
 import * as options from 'options'
 import assert from 'utils/assert'
 import log from 'utils/logger'
@@ -21,78 +22,132 @@ import log from 'utils/logger'
 
 const app = express();
 
-app.set('trust proxy', 'loopback');
+// we expect to sit behind exactly one reverse proxy
+app.set('trust proxy', 1);
 
-app.use('/', express.static("assets/html"));
-app.use(
-  `/zpy/:game_id(${escape_backslashes(Session.regex.source)})`,
-  express.static("assets/html")
+app.get('/healthz', async (req, res) => {
+  await db.pool.query('SELECT 1');
+  res.send('ok');
+});
+
+app.get(
+  [
+    '/',
+    '/stats',
+    '/history',
+    new RegExp(`^/(zpy|history)/${session_regex.source}/?$`, 'i'),
+  ],
+  async (req, res) => {
+    const html = await readFile('dist/ui/index.html', 'utf8');
+    res.type('html').send(
+      html.replaceAll('__PUBLIC_URL__', config.public_url)
+    );
+  }
 );
 
-app.use('/static/js', express.static("dist/ui"));
-app.use('/static/style', express.static("assets/style"));
-app.use('/static/svg', express.static("assets/svg"));
-app.use('/static/png', express.static("assets/png"));
+// these filenames contain a content hash
+app.use('/build', express.static('dist/ui/build', {
+  immutable: true,
+  maxAge: '1y',
+}));
+app.use('/static', express.static('dist/ui/static', {maxAge: '1d'}));
 
-app.use(CookieParser());
-app.use(Session.middleware);
+// this has to come before express.json(), since it reads request bodies itself
+app.all('/api/auth/*splat', toNodeHandler(accounts.auth));
+
 app.use(express.json());
 
 const server = HTTP.createServer(app);
-const gs = new GameServer(ZPYEngine, server, "zpy");
+const gs = new GameServer(ZPYEngine, server, "zpy", history);
+
+accounts.set_on_link((guest, account) => gs.relink(guest, account));
+
+/*
+ * wrap a handler that's only for people with an account, guests included
+ */
+const authed = (
+  handler: (
+    account: accounts.Account,
+    req: Request,
+    res: Response
+  ) => void | Promise<void>
+) => async (req: Request, res: Response) => {
+  const account = await accounts.get_account(req.headers);
+  if (account === null) {
+    res.sendStatus(401);
+    return;
+  }
+  await handler(account, req, res);
+};
 
 ///////////////////////////////////////////////////////////////////////////////
 
 /*
- * return the client's session id
- *
- * the existence of a session is ensured by Session.middleware
+ * who the client is, and how they can sign in
  */
-app.get('/api/session', (req, res) => {
-  const r = req as (typeof req & {session: Session.T});
-  res.send(r.session.id);
+app.get('/api/me', async (req, res) => {
+  res.send({
+    account: await accounts.get_account(req.headers),
+    google: config.google !== null,
+  });
 });
 
 /*
- * set the client's nickname
- *
- * currently, we do this just by setting a cookie, which is used by the client
- * whenever they join a game
+ * change the client's nickname, including in the games they're in
  */
-app.post('/api/set_nick', (req, res) => {
-  const r = req as (typeof req & {session: Session.T});
-
-  const nick = r.body.nick;
-  if (!nick || nick.length > options.nick_limit) {
+app.post('/api/set_nick', authed(async (account, req, res) => {
+  const nick = req.body?.nick;
+  if (typeof nick !== 'string' ||
+      nick.trim() === '' ||
+      nick.length > options.nick_limit) {
     res.send(false);
     return;
   }
-  res.cookie("nick", nick, {
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: options.session_expiry,
-  });
-  gs.rename(r.session.id, nick);
-
+  await accounts.set_nick(account.id, nick.trim());
+  gs.rename(account.id, nick.trim());
   res.send(true);
-});
+}));
 
 /*
  * start a new game
  */
-app.post('/api/new_game', (req, res) => {
-  const r = req as (typeof req & {session: Session.T});
-  const game_id = gs.begin_game(ZPY.default_rules, r.session.id);
+app.post('/api/new_game', authed((account, req, res) => {
+  const game_id = gs.begin_game(ZPY.default_rules, account.id);
 
   log.info('game creation', {
     game: game_id,
-    owner: r.session.id,
+    owner: account.id,
   });
   res.send(game_id);
+}));
+
+app.get('/api/stats', authed(async (account, req, res) => {
+  res.send(await history.get_stats(account.id));
+}));
+
+app.get('/api/history', authed(async (account, req, res) => {
+  res.send(await history.get_games(account.id));
+}));
+
+app.get('/api/history/:game_id', authed(async (account, req, res) => {
+  const game = await history.get_game(account.id, req.params.game_id as string);
+  if (game === null) {
+    res.sendStatus(404);
+    return;
+  }
+  res.send(game);
+}));
+
+///////////////////////////////////////////////////////////////////////////////
+
+await db.wait_until_ready();
+await db.exclusively(async () => {
+  await accounts.migrate();
+  await migrations.migrate(); // these refer to the account tables
 });
 
-server.listen(8080, async () => {
-  await db.ensure_init();
-  log.info('listening on port 8080');
+server.listen(config.port, () => {
+  log.info(`listening on port ${config.port}`);
 });
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -109,7 +164,12 @@ async function shutdown() {
   log.info('server snapshot complete');
 }
 
+let shutting_down = false;
+
 async function signal_handler(signal: NodeJS.Signals) {
+  if (shutting_down) return;
+  shutting_down = true;
+
   log.info('signal handled', {signal});
   await shutdown();
 

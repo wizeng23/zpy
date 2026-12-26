@@ -266,6 +266,10 @@ export class GameClient<
           }
           break;
         }
+        case 'user:react': {
+          // these only matter to the ui, which hears about them below
+          break;
+        }
       }
     }
 
@@ -287,6 +291,18 @@ export class GameClient<
       return;
     }
     assert(false, 'GameClient#update: failed apply_client', result.err);
+  }
+
+  /*
+   * send everyone a reaction, including ourselves
+   */
+  react(reaction: P.Reaction) {
+    // it's not worth queueing these up if we're disconnected
+    if (this.status !== 'sync') return;
+
+    this.socket.send(JSON.stringify(
+      P.RequestReact.encode({verb: "req:react", reaction})
+    ));
   }
 
   /*

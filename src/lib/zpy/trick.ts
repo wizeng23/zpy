@@ -614,6 +614,33 @@ export class Hand {
   }
 
   /*
+   * Check whether `play_pile` follows `lead` if players don't have to break up
+   * bigger tuples than the ones that were led, e.g., a triple when following a
+   * pair.
+   *
+   * Breaking one up is still allowed, but then all of its cards count towards
+   * what the player could have followed with.
+   *
+   * This is for plays that #follow_with() already rejected and removed from
+   * `this`.  Unlike that function, it doesn't change the hand.
+   */
+  follows_keeping_tuples(lead: Flight, play_pile: CardPile): boolean {
+    if (play_pile.count_suit(lead.v_suit) !== play_pile.size) return false;
+
+    const arity = Math.max(...lead.tractors.map(t => t.arity));
+    const played = new Set([...play_pile].map(([card, _]) => card.toString()));
+
+    // everything we had, minus the tuples that we're keeping
+    const cards = [...play_pile.gen_cards()];
+    for (let [card, n] of this.pile) {
+      if (n > arity && !played.has(card.toString())) continue;
+      cards.push(...array_fill(n, card));
+    }
+    return new Hand(new CardPile(cards, this.tr))
+      .follow_with(lead, play_pile).follows;
+  }
+
+  /*
    * Register `play_pile`, and determine whether it correctly follows `lead`.
    *
    * To find out, we walk the tractor shapes of `lead` in lexicographic order.

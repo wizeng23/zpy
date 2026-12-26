@@ -85,13 +85,30 @@ export const Nick = C.type({
 });
 export type Nick = TypeOf<typeof Nick>
 
+/*
+ * quick emoji that players can send each other.  these don't affect the game
+ * and aren't saved.
+ */
+export const Reaction = C.literal(
+  'huh', 'laugh', 'sad', 'angry', 'wow', 'nice', 'sorry', 'hurry'
+);
+export type Reaction = TypeOf<typeof Reaction>;
+
+export const React = C.type({
+  verb: C.literal("user:react"),
+  id: UserID,
+  reaction: Reaction,
+});
+export type React = TypeOf<typeof React>
+
 export const ProtocolAction = C.sum('verb')({
   'user:join': Join,
   'user:rejoin': Rejoin,
   'user:part': Part,
   'user:nick': Nick,
+  'user:react': React,
 });
-export type ProtocolAction = Join | Rejoin | Part | Nick;
+export type ProtocolAction = Join | Rejoin | Part | Nick | React;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -152,6 +169,12 @@ export type RequestUpdate<Intent> = {
   tx: TxID,
   intent: Intent,
 };
+
+export const RequestReact = C.type({
+  verb: C.literal("req:react"),
+  reaction: Reaction,
+});
+export type RequestReact = TypeOf<typeof RequestReact>;
 
 export function Command<
   Effect extends C.Codec<any>
@@ -230,11 +253,16 @@ export function ClientMessage<
     'req:hello':  RequestHello,
     'req:bye':    RequestBye,
     'req:reset':  RequestReset,
-    'req:update': RequestUpdate(int)
+    'req:update': RequestUpdate(int),
+    'req:react':  RequestReact,
   });
 }
 export type ClientMessage<Intent> =
-  RequestHello | RequestBye | RequestReset | RequestUpdate<Intent>;
+  | RequestHello
+  | RequestBye
+  | RequestReset
+  | RequestUpdate<Intent>
+  | RequestReact;
 
 ///////////////////////////////////////////////////////////////////////////////
 /*

@@ -13,6 +13,7 @@ import { State as Z } from 'lib/zpy/engine'
 import { EngineCallbacks } from 'components/zpy/common'
 import { ActionInfo } from 'components/zpy/ActionInfo'
 import { PlayerInfo } from 'components/zpy/PlayerInfo'
+import { ActiveReaction } from 'components/zpy/Reactions'
 import { ScoreInfo } from 'components/zpy/ScoreInfo'
 
 import assert from 'utils/assert'
@@ -23,6 +24,24 @@ class Column extends React.Component<Column.Props, {}> {
     super(props);
   }
 
+  /*
+   * between rounds, we wait for everyone to come back.  this lets people go on
+   * without someone who won't.
+   */
+  renderRemove() {
+    const pr = this.props;
+    if (pr.phase !== ZPY.Phase.WAIT || pr.user.id === pr.me.id) return null;
+    if (pr.ready && !pr.host) return null;
+
+    const onClick = () => {
+      if (!confirm(`continue without ${pr.user.nick}?`)) return;
+      pr.funcs.attempt({kind: 'rm_player', args: [pr.user.id]}, null, null);
+    };
+    return <button className="link remove-player" onClick={onClick}>
+      remove
+    </button>;
+  }
+
   render() {
     const pr = this.props;
 
@@ -31,6 +50,7 @@ class Column extends React.Component<Column.Props, {}> {
 
     return <div className={classes.join(' ')}>
       <PlayerInfo
+        reaction={pr.reaction}
         me={pr.me}
         gid={pr.gid}
         phase={pr.phase}
@@ -62,6 +82,7 @@ class Column extends React.Component<Column.Props, {}> {
         hide_pts={pr.hide_pts}
         funcs={pr.funcs}
       />
+      {this.renderRemove()}
     </div>;
   }
 }
@@ -166,6 +187,7 @@ export class RoundInfo extends React.Component<RoundInfo.Props, {}> {
         {ordered.map(uid => uid in users ? // users and players may be desync'd
           <Column
             key={uid}
+            reaction={this.props.reactions[uid] ?? null}
             me={this.props.me}
             gid={this.props.gid}
             phase={zpy.phase}
@@ -216,6 +238,7 @@ export type Props = {
   me: P.User;
   zpy: Z;
   users: P.User[];
+  reactions: Record<P.UserID, ActiveReaction>;
 
   funcs: EngineCallbacks<any>;
 };

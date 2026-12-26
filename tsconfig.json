@@ -1,20 +1,30 @@
 {
   "compilerOptions": {
-    "module": "commonjs",
-    "target": "es2019",
-    "jsx": "react",
-    "outDir": "./dist/",
-
-    "baseUrl": ".",
+    "target": "es2023",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "types": ["node", "vite/client"],
     "paths": {
-      "*": ["*", "src/*"]
+      "components/*": ["./src/components/*"],
+      "lib/*": ["./src/lib/*"],
+      "protocol/*": ["./src/protocol/*"],
+      "server/*": ["./src/server/*"],
+      "styles/*": ["./src/styles/*"],
+      "utils/*": ["./src/utils/*"],
+      "test/*": ["./test/*"],
+      "options": ["./src/options.ts"]
     },
 
-    "sourceMap": true,
+    "strict": false,
+    "noImplicitAny": true,
+    "isolatedModules": true,
+    "allowJs": true,
+    "useDefineForClassFields": false,
     "esModuleInterop": true,
-    "noImplicitAny": true
+    "skipLibCheck": true,
+    "noEmit": true
   },
-  "ts-node": {
-    "require": ["tsconfig-paths/register"]
-  }
+  "include": ["src", "test", "e2e", "*.config.ts"]
 }
